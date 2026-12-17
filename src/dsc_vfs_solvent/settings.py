@@ -17,6 +17,12 @@ from pydantic import BaseModel, Field
 from dsc_vfs_solvent import crypto
 
 
+# Единый источник срока действия токена доступа по умолчанию (секунды).
+# Значение поля AppSettings.token_ttl_seconds и все места, где нужен токен,
+# зависят от этой константы — не дублируй число в других модулях.
+DEFAULT_TOKEN_TTL_SECONDS = 30 * 24 * 3600
+
+
 class AppSettings(BaseModel):
     """Основные настройки приложения."""
 
@@ -37,8 +43,9 @@ class AppSettings(BaseModel):
     # секунд — защита от brute-force и перебора кодов.
     rate_limit_max: int = Field(default=20, ge=1, le=10_000)
     rate_limit_window: int = Field(default=60, ge=1, le=86_400)
-    # Срок действия токена доступа (секунды). По умолчанию 30 суток.
-    token_ttl_seconds: int = Field(default=30 * 24 * 3600, ge=60, le=365 * 24 * 3600)
+    # Срок действия токена доступа (секунды). По умолчанию 30 суток
+    # (см. DEFAULT_TOKEN_TTL_SECONDS — единый источник).
+    token_ttl_seconds: int = Field(default=DEFAULT_TOKEN_TTL_SECONDS, ge=60, le=365 * 24 * 3600)
     # Срок действия одноразового кода подтверждения e-mail / сброса пароля
     # (секунды). По умолчанию 30 минут.
     code_ttl_seconds: int = Field(default=30 * 60, ge=60, le=24 * 3600)

@@ -57,6 +57,9 @@
 * **Снятие регистрации** (`POST /api/auth/delete-account`): удаление аккаунта
   с уничтожением всех файлов (части во внешних хранилищах удаляются через
   StorageManager.purge, затем запись пользователя и каскадные данные).
+  Если какую-то часть уничтожить не удалось (сбой хранилища), ошибка НЕ
+  глотается молча: она логируется, а список неудалённых файлов возвращается
+  в message ответа; аккаунт пользователя всё равно удаляется.
 * **Администратор**: первый зарегистрированный пользователь становится
   администратором. Только администратор может банить/разбанивать
   пользователей (эндпоинты `/api/admin/users/...`), просматривать список
@@ -395,7 +398,9 @@ DSN собирается методом database_url(). data_dir=data, chunk_siz
 upload_workers=4 (макс. число параллельных фоновых загрузок),
 rate_limit_max=20 / rate_limit_window=60 (лимит частоты запросов к
 auth-эндпоинтам, env RATE_LIMIT_MAX/RATE_LIMIT_WINDOW),
-token_ttl_seconds=2592000 (срок токена доступа, env TOKEN_TTL_SECONDS),
+token_ttl_seconds=2592000 (срок токена доступа, env TOKEN_TTL_SECONDS;
+  дефолт берётся из DEFAULT_TOKEN_TTL_SECONDS в settings.py — единый источник,
+  константа TOKEN_TTL из db.py удалена),
 code_ttl_seconds=1800 (срок кода подтверждения e-mail, env CODE_TTL_SECONDS),
 SMTP (`smtp_host/port/user/password/from`, env SMTP_*); пустой smtp_host —
 лог-режим,

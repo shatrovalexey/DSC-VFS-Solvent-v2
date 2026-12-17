@@ -28,8 +28,6 @@ from dsc_vfs_solvent.models import (
     VerificationCode,
 )
 
-TOKEN_TTL = dt.timedelta(days=30)
-
 log = get_logger(__name__)
 
 # Сколько раз повторяем операцию при потере соединения с БД
@@ -323,16 +321,15 @@ class Database:
 
     # -- Токены -----------------------------------------------------------
 
-    def create_token(self, user_id: int, token_hash: str, ttl: int | None = None) -> AuthToken:
+    def create_token(self, user_id: int, token_hash: str, ttl: int) -> AuthToken:
         """Создать токен доступа со сроком действия ttl секунд.
 
-        ttl передаётся из AppSettings (token_ttl_seconds); если не задан —
-        используется константа TOKEN_TTL (для обратной совместимости).
+        ttl передаётся из AppSettings.token_ttl_seconds (обязателен) — единый
+        источник срока действия токена определён в settings.py
+        (DEFAULT_TOKEN_TTL_SECONDS). Значение не зашито здесь, чтобы не
+        дублировать константу.
         """
-        if ttl is None:
-            expires = dt.datetime.now(dt.timezone.utc) + TOKEN_TTL
-        else:
-            expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=ttl)
+        expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=ttl)
         with self.session() as s:
             token_id = self._insert(
                 s,

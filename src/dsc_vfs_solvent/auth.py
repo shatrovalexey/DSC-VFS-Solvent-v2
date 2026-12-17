@@ -115,12 +115,12 @@ def login(
     db: Database,
     username: str,
     password: str,
-    token_ttl: int | None = None,
+    token_ttl: int,
 ) -> tuple[User, str]:
     """Проверить пароль и выпустить новый токен доступа.
 
-    token_ttl (секунды) берётся из AppSettings.token_ttl_seconds; если не
-    задан — используется умолчание срока действия токена (DB-константа).
+    token_ttl (секунды) — срок действия токена, берётся вызывающим кодом из
+    AppSettings.token_ttl_seconds (единый источник в settings.py).
     """
     user = db.get_user_by_username(username.strip().lower())
     if user is None or not crypto.verify_password(password, user.password_hash):

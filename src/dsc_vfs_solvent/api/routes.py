@@ -16,6 +16,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from dsc_vfs_solvent import auth, crypto
 from dsc_vfs_solvent import ratelimit
+from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.api.deps import (
     AdminUser,
     CurrentUser,
@@ -61,6 +62,8 @@ from dsc_vfs_solvent.storage.manager import StorageManager
 router = APIRouter(prefix="/api", tags=["core"])
 
 _bearer = HTTPBearer(auto_error=False)
+
+log = get_logger(__name__)
 
 
 # -- Аутентификация -------------------------------------------------------
@@ -161,24 +164,47 @@ def delete_my_account(
     manager: Annotated[StorageManager, Depends(get_storage_manager)],
     store: Annotated[UserKeyStore, Depends(get_user_key_store)],
 ) -> MessageResponse:
-    """Снять регистрацию: уничтожить файлы и удалить аккаунт."""
+    """Снять регистрацию: уничтожить файлы и удалить аккаунт.
+
+    Перед удалением записи пользователя пытаемся уничтожить все его файлы во
+    внешних хранилищах (manager.purge). Если какую-то часть удалить не удалось
+    (сбой соединения с хранилищем и т.п.), ошибка НЕ глотается молча: она
+    логируется, а список неудалённых файлов возвращается в сообщении. Сам
+    аккаунт пользователя при этом удаляется — даже если остались не до конца
+    удалённые внешние части (подтверждено паролем).
+    """
     try:
         # Подтверждаем паролем.
         user = db.get(User, current_user.id)
         if user is None or not crypto.verify_password(payload.password, user.password_hash):
             raise auth.AuthError("Неверный пароль")
-        # Уничтожаем все файлы во внешних хранилищах.
+        # Уничтожаем все файлы во внешних хранилищах; собираем ошибки.
+        failed: list[int] = []
         for item in db.list_files(current_user.id, limit=10_000):
             try:
                 manager.purge(item.id, user_id=current_user.id)
-            except Exception:
-                # Если часть не удалилась во внешнем хранилище — продолжаем.
-                pass
+            except Exception as exc:  # noqa: BLE001
+                # Не бросаем 400 — аккаунт удаляем всё равно, но не молчим:
+                # логируем с полным исключением и запоминаем файл.
+                log.error(
+                    "Не удалось уничтожить файл id=%s user_id=%s: %s",
+                    item.id, current_user.id, exc,
+                    exc_info=True,
+                )
+                failed.append(item.id)
         auth.delete_account(db, current_user.id)
         store.drop(current_user.id)
     except auth.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return MessageResponse(message="Аккаунт удалён, файлы уничтожены")
+
+    if failed:
+        message = (
+            "Аккаунт удалён. Внимание: не удалось уничтожить части файлов "
+            f"id={failed}; они могут остаться во внешних хранилищах"
+        )
+    else:
+        message = "Аккаунт удалён, файлы уничтожены"
+    return MessageResponse(message=message)
 
 
 @router.post("/auth/login", response_model=AuthResponse)
