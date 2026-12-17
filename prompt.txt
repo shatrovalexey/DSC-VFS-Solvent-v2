@@ -466,4 +466,8 @@ Dev: ruff. Entry point CLI отсутствует (только веб-инте�
 
 * **v2.3.0** — удаление последнего доступного хранилища уничтожает части файлов
   вместо ошибки (`StorageManager.destroy_account`, маршрут `DELETE /api/accounts/{id}`,
-  предупреждение на фронтенде в `removeAccount`).
+  предупреждение на фронтенде в `removeAccount`). `docs/openapi.yaml` приведена
+  в соответствие с кодом: добавлены `GET/PUT /api/admin/settings` и
+  `GET /api/files/tasks/{task_id}` со схемами (`SettingsOut`, `SettingsUpdate`,
+  `UploadTaskOut`, `UploadAccepted`), `info.version = 2.3.0`, набор путей и
+  методов синхронизирован с `routes.py`.

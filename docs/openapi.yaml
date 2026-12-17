@@ -8,7 +8,7 @@ info:
     Авторизация: Bearer-токен, получаемый через `/api/auth/login`
     или `/api/auth/register`. Все эндпоинты, кроме `/api/auth/*`,
     требуют заголовок `Authorization: Bearer <token>`.
-  version: 2.2.0
+  version: 2.3.0
 servers:
   - url: http://127.0.0.1:8000
     description: Локальный сервер по умолчанию
@@ -352,6 +352,75 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/admin/settings:
+    get:
+      tags: [admin]
+      summary: Получить runtime-настройки (только администратор)
+      description: |
+        Возвращает редактируемые настройки сгруппированными по разделам.
+        Секреты (RSA-ключи, master_key, пароль БД) не возвращаются.
+      operationId: adminGetSettings
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Текущие настройки
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsOut'
+        '401':
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Требуются права администратора
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    put:
+      tags: [admin]
+      summary: Частичная правка runtime-настроек (только администратор)
+      description: |
+        Принимает редактируемые поля, валидирует и сохраняет в settings.json.
+        Изменения вступят в силу после перезапуска сервера.
+      operationId: adminUpdateSettings
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsUpdate'
+      responses:
+        '200':
+          description: Настройки сохранены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Нет полей для обновления или поле не редактируется через UI
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Требуются права администратора
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/accounts:
     get:
       tags: [accounts]
@@ -441,9 +510,9 @@ paths:
       tags: [accounts]
       summary: Удалить аккаунт
       description: |
-        Если в аккаунте есть части файлов, они переносятся в другие
-        включённые аккаунты пользователя. Если других аккаунтов нет —
-        возвращается ошибка 400.
+        Если в аккаунте есть части файлов, они переносятся в другие включённые
+        аккаунты пользователя. Если других доступных аккаунтов нет (удаляется
+        последний) — части файлов уничтожаются безвозвратно.
       operationId: deleteAccount
       security:
         - bearerAuth: []
@@ -455,13 +524,45 @@ paths:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
         '400':
-          description: Нет других аккаунтов для переноса частей
+          description: Ошибка при переносе частей (например, часть не удалось перенести)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
           description: Аккаунт не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/files/tasks/{task_id}:
+    get:
+      tags: [files]
+      summary: Состояние фоновой задачи загрузки
+      operationId: getUploadTask
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Состояние задачи
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadTaskOut'
+        '401':
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Задача не найдена
           content:
             application/json:
               schema:
@@ -866,6 +967,10 @@ components:
           type: integer
         checksum:
           type: string
+        replication:
+          type: string
+          enum: [low, medium, high]
+          default: low
         created_at:
           type: string
           format: date-time
@@ -882,3 +987,97 @@ components:
           type: string
         position:
           type: integer
+    UploadAccepted:
+      type: object
+      properties:
+        task_id:
+          type: integer
+          description: Идентификатор фоновой задачи загрузки
+        status:
+          type: string
+          default: pending
+          enum: [pending]
+    UploadTaskOut:
+      type: object
+      properties:
+        task_id:
+          type: integer
+        status:
+          type: string
+          enum: [pending, running, done, failed]
+        name:
+          type: string
+        replication:
+          type: string
+          enum: [low, medium, high]
+          default: low
+        processed_chunks:
+          type: integer
+          default: 0
+        file_item_id:
+          type: integer
+          nullable: true
+        error:
+          type: string
+          default: ""
+        created_at:
+          type: string
+          format: date-time
+    SettingsUpdate:
+      type: object
+      description: Частичное обновление runtime-настроек (только редактируемые поля)
+      properties:
+        rate_limit_max:
+          type: integer
+          minimum: 1
+          maximum: 10000
+        rate_limit_window:
+          type: integer
+          minimum: 1
+          maximum: 86400
+        token_ttl_seconds:
+          type: integer
+          minimum: 60
+        code_ttl_seconds:
+          type: integer
+          minimum: 60
+        chunk_size:
+          type: integer
+          minimum: 65536
+        upload_workers:
+          type: integer
+          minimum: 1
+          maximum: 64
+        smtp_host:
+          type: string
+        smtp_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        smtp_user:
+          type: string
+        smtp_password:
+          type: string
+        smtp_from:
+          type: string
+    SectionOut:
+      type: object
+      properties:
+        key:
+          type: string
+        title:
+          type: string
+        fields:
+          type: array
+          items:
+            type: object
+    SettingsOut:
+      type: object
+      properties:
+        sections:
+          type: array
+          items:
+            $ref: '#/components/schemas/SectionOut'
+        requires_restart:
+          type: boolean
+          default: false
