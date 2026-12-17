@@ -8,7 +8,7 @@ info:
     Авторизация: Bearer-токен, получаемый через `/api/auth/login`
     или `/api/auth/register`. Все эндпоинты, кроме `/api/auth/*`,
     требуют заголовок `Authorization: Bearer <token>`.
-  version: 2.5.0
+  version: 2.6.0
 servers:
   - url: http://127.0.0.1:8000
     description: Локальный сервер по умолчанию
@@ -884,7 +884,7 @@ components:
       properties:
         driver:
           type: string
-          enum: [ftp, ftps, sftp, imap, webdav, s3]
+          enum: [ftp, ftps, sftp, imap, webdav, s3, vk]
           description: Тип хранилища
         label:
           type: string
@@ -937,7 +937,7 @@ components:
           type: integer
         driver:
           type: string
-          enum: [ftp, ftps, sftp, imap, webdav, s3]
+          enum: [ftp, ftps, sftp, imap, webdav, s3, vk]
         label:
           type: string
         host:

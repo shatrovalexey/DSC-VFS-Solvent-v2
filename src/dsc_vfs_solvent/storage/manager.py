@@ -41,6 +41,7 @@ from dsc_vfs_solvent.storage import (
     SFTPDriver,
     StorageDriver,
     StorageError,
+    VKDriver,
     WebDAVDriver,
 )
 
@@ -247,6 +248,8 @@ class StorageManager:
             driver_cls = WebDAVDriver
         elif account.driver == "s3":
             driver_cls = S3Driver
+        elif account.driver == "vk":
+            driver_cls = VKDriver
         else:
             driver_cls = IMAPDriver
         return driver_cls(
@@ -289,6 +292,8 @@ class StorageManager:
             driver_cls = WebDAVDriver
         elif account.driver == "s3":
             driver_cls = S3Driver
+        elif account.driver == "vk":
+            driver_cls = VKDriver
         else:
             driver_cls = IMAPDriver
         return driver_cls(account=account, password=password, chunk_size=self.chunk_size)

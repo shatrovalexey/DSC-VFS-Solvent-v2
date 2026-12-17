@@ -260,6 +260,26 @@ p {
   width: 90px;
 }
 
+/* Рискованные («на страх и риск») типы хранилищ в списке выбора драйвера */
+.opt-risky {
+  color: #f56a6a;
+  font-weight: 600;
+}
+
+/* Баннер предупреждения о рисках выбранного типа хранилища */
+.risk-banner {
+  margin-top: var(--space-3);
+  padding: 10px 14px;
+  color: #b91c1c;
+  background: rgb(245 106 106 / 0.12);
+  border: 1px solid rgb(220 38 38 / 0.4);
+  border-radius: var(--radius-sm);
+}
+.risk-banner strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;

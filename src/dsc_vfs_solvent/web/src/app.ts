@@ -82,6 +82,10 @@ interface AccountFieldDef {
 interface AccountDriverSpec {
   label: string;
   fields: AccountFieldDef[];
+  /** Драйвер «на страх и риск»: выделяется в UI предупреждением о рисках. */
+  risky?: boolean;
+  /** Текст предупреждения о рисках (показывается в форме для risky-драйверов). */
+  warning?: string;
 }
 
 // Поля формы для каждого драйвера. Поле port — number с диапазоном 1..65535
@@ -146,6 +150,19 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
       { key: "password", label: "Secret Key", type: "password", placeholder: "••••••••••", required: true },
       { key: "path", label: "Бакет", type: "text", placeholder: "bucket-name", required: true, help: "Имя S3-бакета (без слэшей)." },
     ],
+  },
+  vk: {
+    label: "VK (rk)",
+    risky: true,
+    fields: [
+      { key: "login", label: "Access Token", type: "password", placeholder: "vk1.a…", required: true, help: "User access_token VK с правом docs." },
+      { key: "path", label: "ID группы (необязат.)", type: "text", placeholder: "напр. -123456", required: false, help: "group_id сообщества (со знаком «-»), если грузим в документы сообщества." },
+    ],
+    warning:
+      "Экспериментально, «на страх и риск». VK — не хранилище данных: массовая загрузка кусков " +
+      "нарушает правила VK и может привести к блокировке аккаунта/приложения; нужны rights docs, " +
+      "токен от «приложения», байтовая сохранность не гарантируется, есть антиспам-лимиты и " +
+      "риск потери/недоступности документов.",
   },
 };
 
@@ -258,6 +275,12 @@ createApp(
       },
       accDriverLabel(): string {
         return this.accDriverSpec ? this.accDriverSpec.label : this.accDriver;
+      },
+      accDriverRisky(): boolean {
+        return Boolean(this.accDriverSpec && this.accDriverSpec.risky);
+      },
+      accDriverWarning(): string {
+        return (this.accDriverSpec && this.accDriverSpec.warning) || "";
       },
     },
 

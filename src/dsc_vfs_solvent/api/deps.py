@@ -24,6 +24,7 @@ from dsc_vfs_solvent.storage import (
     S3Driver,
     SFTPDriver,
     StorageDriver,
+    VKDriver,
     WebDAVDriver,
 )
 from dsc_vfs_solvent.storage.base import StorageError
@@ -101,6 +102,8 @@ def _make_driver_factory(
             driver_cls = WebDAVDriver
         elif account.driver == "s3":
             driver_cls = S3Driver
+        elif account.driver == "vk":
+            driver_cls = VKDriver
         else:
             driver_cls = IMAPDriver
         return driver_cls(

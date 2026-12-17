@@ -167,8 +167,8 @@
           </div>
           <form class="form-row" @submit.prevent="addAccount">
             <select v-model="accDriver" class="select" aria-label="Тип хранилища" @change="accountDriverChanged">
-              <option v-for="(spec, key) in accDrivers" :key="key" :value="key">
-                {{ spec.label }}
+              <option v-for="(spec, key) in accDrivers" :key="key" :value="key" :class="{ 'opt-risky': spec.risky }">
+                {{ spec.label }}{{ spec.risky ? ' ⚠' : '' }}
               </option>
             </select>
             <!-- Динамические поля формы: набор зависит от выбранного драйвера -->
@@ -193,6 +193,11 @@
             </template>
             <button type="submit" class="btn">Добавить</button>
           </form>
+          <!-- Предупреждение для рискованных («на страх и риск») драйверов -->
+          <div v-if="accDriverRisky" class="risk-banner" role="alert">
+            <strong>⚠ Рискованный тип хранилища</strong>
+            <div>{{ accDriverWarning }}</div>
+          </div>
           <div v-if="accounts.length" class="table-wrap">
             <table class="table">
               <thead>
