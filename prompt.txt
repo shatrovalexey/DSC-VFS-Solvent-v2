@@ -316,6 +316,11 @@ package.json                    # dev-зависимости и npm-скрипт
 * Веб-интерфейс после `POST /files` автоматически опрашивает статус задачи
   (интервал 1,5 с): показывает прогресс (число обработанных частей) и
   сообщение об ошибке при `failed`.
+* **Очистка «зависших» задач**: при старте сервера задачи со статусом
+  `pending`/`running` (воркер не завершился из-за перезапуска) помечаются
+  как `failed` через `Database.fail_stuck_upload_tasks()`, а их временные
+  файлы `data/uploads/upload-{task_id}.tmp` удаляются — «брошенные» части
+  не накапливаются. Вызывается из `api/deps.bootstrap` (`_clear_stuck_uploads`).
 
 `AccountOut` дополнительно содержит `nodes_count` (количество частей в аккаунте).
 Pydantic-схемы: RegisterRequest (username, password >= 6), LoginRequest,

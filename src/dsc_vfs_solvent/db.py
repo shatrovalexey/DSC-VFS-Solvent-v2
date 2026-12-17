@@ -554,6 +554,29 @@ class Database:
             s.flush()
             return task
 
+    def fail_stuck_upload_tasks(self) -> list[int]:
+        """Пометить «зависшие» фоновые задачи загрузки как failed.
+
+        Задачи со статусом `pending`/`running` не должны оставаться такими
+        после перезапуска сервера (воркер уже не завершится). Возвращает
+        список task_id, для которых нужно очистить temp-файлы.
+        """
+        stuck: list[UploadTask] = []
+        with self.session() as s:
+            stuck = list(
+                s.scalars(
+                    select(UploadTask).where(
+                        UploadTask.status.in_(("pending", "running"))
+                    )
+                )
+            )
+            task_ids = [t.id for t in stuck]
+            for t in stuck:
+                t.status = "failed"
+                t.error = "Задача прервана из-за перезапуска сервера"
+            s.flush()
+        return task_ids
+
     def update_upload_task(
         self,
         task_id: int,

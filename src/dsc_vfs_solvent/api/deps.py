@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, status
@@ -13,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from dsc_vfs_solvent import auth, crypto, ratelimit
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
+from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.models import Account, User
 from dsc_vfs_solvent.settings import AppSettings
 from dsc_vfs_solvent.storage import (
@@ -26,6 +28,8 @@ from dsc_vfs_solvent.storage.base import StorageError
 from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
 
 _bearer = HTTPBearer(auto_error=False)
+
+log = get_logger(__name__)
 
 
 def get_app_settings() -> AppSettings:
@@ -259,6 +263,10 @@ def bootstrap(settings: AppSettings) -> None:
     app_state.settings = settings
     app_state.db = Database(settings.database_url())
     app_state.db.create_all()
+    # Помечаем «зависшие» задачи загрузки (после перезапуска сервера) как
+    # failed и удаляем их временные файлы, чтобы не накапливались
+    # «брошенные» части без обработки.
+    _clear_stuck_uploads(settings)
     # Пул фоновых загрузок создаётся один раз на время жизни приложения.
     app_state.upload_executor = ThreadPoolExecutor(
         max_workers=settings.upload_workers, thread_name_prefix="vfs-upload"
@@ -266,3 +274,18 @@ def bootstrap(settings: AppSettings) -> None:
     app_state.auth_limiter = ratelimit.RateLimiter(
         limit=settings.rate_limit_max, window=settings.rate_limit_window
     )
+
+
+def _clear_stuck_uploads(settings: AppSettings) -> None:
+    """Перевести зависшие задачи загрузки в failed и удалить их temp-файлы."""
+    if app_state.db is None:
+        return
+    stuck_ids = app_state.db.fail_stuck_upload_tasks()
+    for task_id in stuck_ids:
+        tmp = Path(settings.data_dir) / "uploads" / f"upload-{task_id}.tmp"
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            log.warning("Не удалось удалить temp-файл загрузки %s", tmp)
+    if stuck_ids:
+        log.info("Загрузки прерваны из-за перезапуска, обработано: %s", stuck_ids)
