@@ -10,7 +10,7 @@
 1. Файл делится на части (chunks) фиксированного размера (по умолчанию 1 МБ).
 2. Каждая часть шифруется **AES-256-CFB** со случайным паролем.
 3. Части распределяются по доступным учётным записям хранилищ пользователя
-   (FTP / FTPS / SFTP / IMAP) по кругу.
+   (FTP / FTPS / SFTP / IMAP / WebDAV) по кругу.
 4. При восстановлении части собираются, расшифровываются и проверяется
    контрольная сумма (SHA-256).
 5. Шифрование/отправка и скачивание/расшифровка выполняются **многопоточно**
@@ -89,7 +89,7 @@
 
 ## Шифрование данных авторизации аккаунтов
 
-* Пароли FTP/FTPS/SFTP/IMAP-аккаунтов шифруются **ключом пользователя**
+* Пароли FTP/FTPS/SFTP/IMAP/WebDAV-аккаунтов шифруются **ключом пользователя**
   (AES-256-GCM): `crypto.encrypt_account_password(password, user_key)`.
 * Ключ пользователя (user_key, 256 бит) генерируется клиентом; на сервере
   хранится **только** `key_cipher` — ключ, обёрнутый производным от пароля
@@ -121,7 +121,7 @@ docs/
     openapi.yaml                # OpenAPI 3.1 спецификация REST API
     postman_collection.json     # коллекция Postman
 src/dsc_vfs_solvent/
-    __init__.py                 # __version__ = "2.3.0"
+    __init__.py                 # __version__ = "2.4.0"
     auth.py                     # регистрация, вход, токены, админ-проверка
     crypto.py                   # AES-256-CFB/GCM, PBKDF2, Argon2id-пароли, RSA-OAEP, master-ключи
     db.py                       # SQLAlchemy 2.0 (PostgreSQL), фильтрация по user_id, транзакции
@@ -145,6 +145,7 @@ src/dsc_vfs_solvent/
         ftps.py                 # FTPSDriver (explicit TLS, ftplib.FTP_TLS)
         sftp.py                 # SFTPDriver (paramiko)
         imap.py                 # IMAPDriver
+        webdav.py               # WebDAVDriver (HTTPS, urllib, Basic Auth)
         manager.py              # StorageManager: store/fetch/purge/migrate
     web/
         index.html              # веб-интерфейс (HTML5, семантическая разметка)
@@ -202,6 +203,11 @@ package.json                    # dev-зависимости и npm-скрипт
   `dsc_<hex>.blob`; mkdir/chdir в account.path; port 22.
 * **IMAP**: imaplib.IMAP4_SSL; APPEND в ящик; payload — hex данных; UID как
   remote_id; port 993.
+* **WebDAV**: urllib.request + HTTP Basic Auth; HTTPS (scheme выбирается по
+  порту: 443/0 — https, иначе http); части — отдельные документы
+  (`_build_url`), remote_id = `uuid4().hex`; MKCOL создаёт каталог при
+  подключении; методы PUT/GET/DELETE; соединение без состояния (`finish` —
+  no-op).
 * Менеджер выбирает драйвер по `account.driver`.
 
 `StorageManager`:
@@ -248,7 +254,7 @@ package.json                    # dev-зависимости и npm-скрипт
   reference to `settings`, decrypts each account's `password_cipher` via
   `crypto.decrypt_account_password` (raising `StorageError` if `user_key` is
   missing and the password is not empty), selects the driver class by
-  `account.driver` (ftp/FTPS/SFTP/ IMAP) and returns the driver. This factory is
+  `account.driver` (ftp/FTPS/SFTP/IMAP/WebDAV) and returns the driver. This factory is
   injected into `DriverCache(factory)` and `StorageManager(driver_factory=factory,
   driver_cache=cache, master_key=settings.master_key)`; the manager does not
   receive `user_key` and never knows about it — the DB layer is decoupled from
@@ -373,7 +379,7 @@ status, name, replication, processed_chunks, file_item_id, error, created_at).
   Форматирование размера — метод `formatSize` (доступен в шаблоне Vue).
 * Панель входа/регистрации; токен и ключ пользователя в localStorage.
 * Список файлов: ID, имя, размер, дата, кнопки скачать/удалить.
-* Форма добавления аккаунта (driver FTP/FTPS/SFTP/IMAP, host, port, login,
+* Форма добавления аккаунта (driver FTP/FTPS/SFTP/IMAP/WebDAV, host, port, login,
   password, path) и таблица аккаунтов: ID, драйвер, хост, логин, **Частей**,
   статус, кнопка удаления.
 * **Удаление аккаунта**:
@@ -460,10 +466,14 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.3.0.
+Версия проекта: 2.4.0.
 
 ## История версий
 
+* **v2.4.0** — добавлен драйвер **WebDAV** (`storage/webdav.py`,
+  `WebDAVDriver`): HTTPS/HTTP, Basic Auth, части — отдельные документы,
+  remote_id = uuid4().hex. Подключен в `deps.py`, `manager.py`,
+  `storage/__init__.py`; тип `webdav` добавлен в схемы, версия — 2.4.0.
 * **v2.3.0** — удаление последнего доступного хранилища уничтожает части файлов
   вместо ошибки (`StorageManager.destroy_account`, маршрут `DELETE /api/accounts/{id}`,
   предупреждение на фронтенде в `removeAccount`). `docs/openapi.yaml` приведена

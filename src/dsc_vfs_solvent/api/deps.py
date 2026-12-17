@@ -23,6 +23,7 @@ from dsc_vfs_solvent.storage import (
     IMAPDriver,
     SFTPDriver,
     StorageDriver,
+    WebDAVDriver,
 )
 from dsc_vfs_solvent.storage.base import StorageError
 from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
@@ -95,6 +96,8 @@ def _make_driver_factory(
             driver_cls = FTPSDriver
         elif account.driver == "sftp":
             driver_cls = SFTPDriver
+        elif account.driver == "webdav":
+            driver_cls = WebDAVDriver
         else:
             driver_cls = IMAPDriver
         return driver_cls(

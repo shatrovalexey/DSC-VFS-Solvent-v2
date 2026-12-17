@@ -62,7 +62,7 @@ class MessageResponse(BaseModel):
 
 
 class AccountCreate(BaseModel):
-    driver: str = Field(description="Тип хранилища: ftp, ftps, sftp или imap")
+    driver: str = Field(description="Тип хранилища: ftp, ftps, sftp, imap или webdav")
     host: str
     port: int = 0
     login: str
