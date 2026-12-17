@@ -10,7 +10,7 @@
   <!-- Внешние ресурсы (собираются Gulp: npm run build) -->
   <!-- Bootstrap 5 — локальная копия (без CDN) -->
   <link rel="stylesheet" href="/static/dist/bootstrap.min.css">
-  <link rel="stylesheet" href="/static/dist/styles.min.css">
+  <link rel="stylesheet" href="/static/dist/styles.css">
   <script src="/static/dist/app.min.js" defer></script>
 </head>
 <body>
@@ -26,6 +26,7 @@
           </div>
         </div>
         <div v-if="isAuthed" class="app-header__user">
+          <a href="/guide" class="btn btn--secondary">Справка</a>
           <span class="muted">👤 {{ currentUser.username }}</span>
           <button class="btn btn--secondary" @click="showChangePassword = true">Сменить пароль</button>
           <button class="btn btn--danger" @click="showDeleteAccount = true">Удалить аккаунт</button>
@@ -37,6 +38,7 @@
       <section v-if="!isAuthed" class="panel" aria-labelledby="auth-title">
         <div class="panel__head">
           <h2 id="auth-title">Вход</h2>
+          <a href="/guide" class="btn btn--ghost btn--sm">Справка</a>
         </div>
         <form class="form-row" @submit.prevent="login">
           <div class="field">

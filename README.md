@@ -224,6 +224,7 @@ docker compose logs -f app
 ## REST API сервер
 
 * Веб-интерфейс: <http://127.0.0.1:8000/>
+* Руководство пользователя: <http://127.0.0.1:8000/guide>
 * Документация API (Swagger): <http://127.0.0.1:8000/docs>
 
 ### Основные эндпоинты
@@ -273,12 +274,12 @@ Authorization: Bearer <token>
 ```bash
 npm install        # установить dev-зависимости (gulp, typescript, bootstrap и плагины)
 npm run typecheck  # проверка типов TypeScript без сборки
-npm run build      # собрать styles.min.css, bootstrap.min.css и app.min.js (+ sourcemaps)
+npm run build      # собрать styles.css, bootstrap.min.css и app.min.js (+ sourcemaps)
 npm run watch      # автоматическая пересборка при изменении исходников
 npm run clean      # удалить каталог dist
 ```
 
-После сборки `index.html` подключает `/static/dist/styles.min.css`
+После сборки `index.html` подключает `/static/dist/styles.css`
 и `/static/dist/app.min.js`. Каталог `dist` в git не хранится
 (генерируется сборкой); при установке пакета собранные файлы включаются
 в wheel.

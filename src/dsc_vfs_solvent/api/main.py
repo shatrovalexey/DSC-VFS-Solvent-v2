@@ -43,5 +43,11 @@ def index() -> FileResponse:
     return FileResponse(_WEB_DIR / "index.html")
 
 
+@app.get("/guide", include_in_schema=False)
+def guide() -> FileResponse:
+    """Руководство пользователя веб-интерфейса (статическая страница)."""
+    return FileResponse(_WEB_DIR / "guide.html")
+
+
 if _WEB_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=_WEB_DIR), name="static")

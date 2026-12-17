@@ -131,6 +131,7 @@ src/dsc_vfs_solvent/
         manager.py              # StorageManager: store/fetch/purge/migrate
     web/
         index.html              # веб-интерфейс (HTML5, семантическая разметка)
+        guide.html              # руководство пользователя (доступно по /guide)
         src/
             styles.css          # исходник CSS (токены, Grid/Flexbox, clamp(), media)
             app.ts              # исходник JS (Vue 3 + TypeScript, локальный vue)
@@ -251,7 +252,7 @@ package.json                    # dev-зависимости и npm-скрипт
 
 Запуск: `python run.py` или `uvicorn dsc_vfs_solvent.api.main:app`
 (host 127.0.0.1, port 8000 из AppSettings). Статический веб-интерфейс на `/`,
-Swagger на `/docs`.
+руководство пользователя на `/guide`, Swagger на `/docs`.
 
 Эндпоинты (все, кроме auth, требуют `Authorization: Bearer <token>`):
 
