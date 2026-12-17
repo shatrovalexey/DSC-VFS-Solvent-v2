@@ -69,7 +69,7 @@ interface AdminUser {
 interface AccountFieldDef {
   key: string;
   label: string;
-  type: "text" | "password" | "number";
+  type: "text" | "password" | "number" | "url" | "email";
   placeholder: string;
   required: boolean;
   min?: number;
@@ -122,7 +122,7 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
     fields: [
       { key: "host", label: "Почтовый сервер", type: "text", placeholder: "imap.example.com", required: true },
       { key: "port", label: "Порт", type: "number", placeholder: "993", required: true, min: 1, max: 65535, defaultValue: 993 },
-      { key: "login", label: "E-mail", type: "text", placeholder: "user@example.com", required: true },
+      { key: "login", label: "E-mail", type: "email", placeholder: "user@example.com", required: true },
       { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
       { key: "path", label: "Папка ящика", type: "text", placeholder: "INBOX", required: false, defaultValue: "INBOX" },
     ],
@@ -130,7 +130,7 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
   webdav: {
     label: "WebDAV",
     fields: [
-      { key: "host", label: "Сервер", type: "text", placeholder: "https://dav.example.com", required: true },
+      { key: "host", label: "Сервер", type: "url", placeholder: "https://dav.example.com", required: true },
       { key: "port", label: "Порт", type: "number", placeholder: "443", required: true, min: 1, max: 65535, defaultValue: 443 },
       { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
       { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
