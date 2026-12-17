@@ -564,11 +564,21 @@ def delete_account(
 
     nodes_count = db.count_nodes_for_account(account_id)
     if nodes_count:
-        try:
-            moved = manager.migrate_account(account_id, user_id=current_user.id)
-        except StorageError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        message = f"Аккаунт удалён, частей перенесено: {moved}"
+        targets = [
+            a for a in db.list_accounts_except(current_user.id, account_id) if a.enabled
+        ]
+        if targets:
+            try:
+                moved = manager.migrate_account(account_id, user_id=current_user.id)
+            except StorageError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            message = f"Аккаунт удалён, частей перенесено: {moved}"
+        else:
+            # Других доступных аккаунтов нет — удаляем последний аккаунт вместе
+            # со всеми его частями (файлы пользователя будут безвозвратно
+            # уничтожены). Пользователь уже подтвердил это на фронтенде.
+            destroyed = manager.destroy_account(account_id, user_id=current_user.id)
+            message = f"Аккаунт удалён, файлов уничтожено: {destroyed}"
     else:
         message = "Аккаунт удалён"
 

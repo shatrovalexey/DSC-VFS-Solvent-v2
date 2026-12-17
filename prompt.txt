@@ -227,13 +227,19 @@ package.json                    # dev-зависимости и npm-скрипт
   (`db.get_file_with_nodes(file_id, user_id)`), чтобы гарантировать
   согласованность данных при получении файла.
 * `purge(file_id, user_id)` — удаление частей и записи FileItem.
+* `destroy_account(account_id, user_id) -> destroyed_count` — уничтожение всех
+  частей последнего доступного аккаунта: каждый файл, имеющий часть в аккаунте,
+  удаляется целиком (все его реплики во всех аккаунтах) через `purge`. Вызывается
+  при удалении аккаунта, когда других доступных аккаунтов нет — файлы
+  безвозвратно теряются (пользователь подтверждает предупреждение на фронтенде).
 * `migrate_account(account_id, user_id) -> moved_count` — перенос всех частей
   из удаляемого аккаунта в другие включённые аккаунты (повторное шифрование
   с новым паролем, удаление старой части после успешной записи). Цель для
   каждой части выбирается с **балансировкой по ёмкости**: аккаунты
   упорядочиваются по наименьшему числу сохранённых частей (учитываются и
   уже перенесённые в этой операции), среди одинаково свободных — случайный
-  порядок. Если других аккаунтов нет или перенесено не всё — StorageError,
+  порядок. Если других аккаунтов нет — маршрут удаления вместо переноса
+  вызывает `destroy_account`; если перенесено не всё — StorageError,
   аккаунт не удаляется.
 * **Isolation of the DB layer from storage drivers via DI**: `StorageManager` does
   itself. The driver-type selection and per-account password decryption are moved
@@ -295,7 +301,7 @@ package.json                    # dev-зависимости и npm-скрипт
 | GET | `/api/accounts` | Список аккаунтов (с nodes_count) |
 | POST | `/api/accounts` | Добавить аккаунт |
 | PATCH | `/api/accounts/{id}` | Обновить аккаунт |
-| DELETE | `/api/accounts/{id}` | Удалить аккаунт; части переносятся (migrate_account) |
+| DELETE | `/api/accounts/{id}` | Удалить аккаунт; части переносятся (migrate_account); при отсутствии других аккаунтов — уничтожаются (destroy_account) |
 | POST | `/api/files` | Принять файл (multipart) — **фоново**: сразу возвращает `task_id` (UploadAccepted, status=pending), файл сохраняется во временный файл и обрабатывается в фоне; query `replication=low/medium/high` |
 | GET | `/api/files/tasks/{task_id}` | Статус фоновой задачи загрузки (UploadTaskOut): pending/running/done/failed, processed_chunks |
 | GET | `/api/files` | Список файлов |

@@ -757,6 +757,25 @@ class StorageManager:
                 session.delete(item)
         log.info("Удалён файл id=%s user_id=%s", file_id, user_id)
 
+    def destroy_account(self, account_id: int, user_id: int) -> int:
+        """Уничтожить все части, размещённые в аккаунте пользователя.
+
+        Вызывается при удалении последнего доступного аккаунта, когда
+        переносить части некуда: все реплики затронутых файлов (в том числе
+        в других аккаунтах, если данные были продублированы) удаляются
+        физически, сами файлы — безвозвратно становятся недоступны.
+
+        Возвращает количество уничтоженных файлов.
+        """
+        account = self.db.account(account_id, user_id)
+        if account is None:
+            raise StorageError(f"Аккаунт не найден: id={account_id}")
+
+        items = self.db.file_items_with_nodes_in_account(account_id, user_id)
+        for item in items:
+            self.purge(item.id, user_id)
+        return len(items)
+
     # -- Перенос частей ---------------------------------------------------
 
     def migrate_account(self, account_id: int, user_id: int) -> int:
