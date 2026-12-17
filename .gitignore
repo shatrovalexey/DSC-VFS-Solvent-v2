@@ -35,6 +35,9 @@ data/
 .vscode/
 *.swp
 
+# Буфер передачи состояния между сессиями MultiTool (не коммитится)
+TASK.md
+
 # ОС
 .DS_Store
 Thumbs.db
