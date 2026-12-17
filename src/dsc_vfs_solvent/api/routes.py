@@ -270,8 +270,10 @@ def list_accounts(
     db: Annotated[Database, Depends(get_db)],
 ) -> list[Account]:
     accounts = db.list_accounts(current_user.id)
+    # Число частей по всем аккаунтам одним запросом (GROUP BY) — без N+1.
+    nodes_by_account = db.count_nodes_for_accounts(current_user.id)
     for account in accounts:
-        account.nodes_count = db.count_nodes_for_account(account.id)
+        account.nodes_count = nodes_by_account.get(account.id, 0)
     return accounts
 
 
@@ -361,23 +363,30 @@ def delete_account(
     return MessageResponse(message=message)
 
 
+REPLICATION_LEVELS = ("low", "medium", "high")
+
+
 # -- Файлы ----------------------------------------------------------------
 
 @router.post("/files", response_model=FileOut)
 async def upload_file(
-    file: UploadFile = File(...),
     current_user: CurrentUser,
-    manager: Annotated[StorageManager, Depends(get_storage_manager)],
-    db: Annotated[Database, Depends(get_db)],
+    file: UploadFile = File(...),
+    manager: StorageManager = Depends(get_storage_manager),
+    db: Database = Depends(get_db),
+    replication: str = Query(default="low", description="Уровень репликации: low/medium/high"),
 ) -> FileItem:
     # UploadFile буферизует на диск (SpooledTemporaryFile) — читаем потоково
     # порциями, не загружая файл в память целиком.
     if not file.filename:
         raise HTTPException(status_code=400, detail="Имя файла не указано")
+    if replication not in REPLICATION_LEVELS:
+        raise HTTPException(status_code=400, detail="Неверный уровень репликации")
     file_id = manager.store_stream(
         file.file,
         name=file.filename,
         user_id=current_user.id,
+        replication=replication,
     )
     item = db.file_item(file_id, current_user.id)
     if item is None:

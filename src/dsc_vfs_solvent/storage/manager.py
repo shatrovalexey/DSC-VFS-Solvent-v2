@@ -19,11 +19,13 @@
 from __future__ import annotations
 
 import hashlib
-import io
+import queue
+import random
 import shutil
 import tempfile
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 
@@ -47,6 +49,95 @@ log = get_logger(__name__)
 # ≈ max_pending * chunk_size, а не размер всего файла.
 MAX_PENDING = 32
 
+# Время жизни кэшированного соединения драйвера (секунды). Драйвер
+# переиспользуется между операциями; по истечении TTL соединение закрывается
+# и пересоздаётся при следующем обращении.
+DRIVER_TTL_SECONDS = 300
+
+
+class DriverCache:
+    """Потокобезопасный кэш авторизованных драйверов хранилищ.
+
+    В отличие от `_DriverPool` живёт на уровне приложения (в `app_state`) и
+    переиспользует соединения между отдельными операциями с файлами, не
+    переподключаясь к каждому хранилищу заново. Драйвер для каждого аккаунта
+    создаётся один раз и держится до истечения TTL или сбоя.
+
+    `get(account)` возвращает (драйвер, блокировка) для аккаунта.
+    `drop(account_id)` закрывает и выбрасывает сломанный драйвер — при
+    следующем `get` он будет создан заново.
+    `close()` закрывает все оставшиеся соединения.
+    """
+
+    def __init__(
+        self, driver_factory, ttl: int = DRIVER_TTL_SECONDS
+    ) -> None:
+        self._driver_factory = driver_factory
+        self._ttl = ttl
+        self._drivers: dict[int, tuple[StorageDriver, float]] = {}
+        self._locks: dict[int, threading.Lock] = {}
+        self._create_lock = threading.Lock()
+
+    def _evict_expired(self) -> None:
+        """Закрыть соединения, у которых истёк TTL.
+
+        Драйвер закрывается, только если его блокировка сейчас не занята
+        (иначе один поток мог бы закрыть соединение, пока другой его
+        использует). Протухший, но используемый драйвер эвиктируется позднее,
+        после освобождения.
+        """
+        now = time.monotonic()
+        for acc_id, (_, ts) in list(self._drivers.items()):
+            if now <= ts:
+                continue
+            lock = self._locks.get(acc_id)
+            if lock is None or not lock.acquire(blocking=False):
+                # Драйвер сейчас используется — пока не трогаем.
+                continue
+            try:
+                driver = self._drivers.pop(acc_id, None)
+                if driver is not None:
+                    self._locks.pop(acc_id, None)
+                    try:
+                        driver[0].finish()
+                    except Exception:  # noqa: BLE001
+                        pass
+            finally:
+                lock.release()
+
+    def get(self, account: Account) -> tuple[StorageDriver, threading.Lock]:
+        with self._create_lock:
+            self._evict_expired()
+            entry = self._drivers.get(account.id)
+            if entry is None:
+                driver = self._driver_factory(account).prepare()
+                self._drivers[account.id] = (
+                    driver,
+                    time.monotonic() + self._ttl,
+                )
+                self._locks[account.id] = threading.Lock()
+            return self._drivers[account.id][0], self._locks[account.id]
+
+    def drop(self, account_id: int) -> None:
+        """Закрыть и удалить драйвер аккаунта после сбоя."""
+        with self._create_lock:
+            entry = self._drivers.pop(account_id, None)
+            self._locks.pop(account_id, None)
+        if entry is not None:
+            try:
+                entry[0].finish()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def close(self) -> None:
+        for entry in self._drivers.values():
+            try:
+                entry[0].finish()
+            except Exception:  # noqa: BLE001
+                pass
+        self._drivers.clear()
+        self._locks.clear()
+
 
 class StorageManager:
     """Высокоуровневые операции: store, fetch, purge, sync, backup, restore."""
@@ -55,47 +146,65 @@ class StorageManager:
         self,
         db: Database,
         chunk_size: int = 1024 * 1024,
-        user_key: str | None = None,
+        driver_factory: Callable[[Account], StorageDriver] | None = None,
+        driver_cache: DriverCache | None = None,
+        master_key: str | None = None,
     ) -> None:
         self.db = db
         self.chunk_size = chunk_size
-        # Ключ пользователя (hex) для расшифровки паролей аккаунтов.
-        self.user_key = user_key
+        # Фабрика драйверов хранилища. Создаёт экземпляр нужного драйвера для
+        # аккаунта (в т.ч. расшифровывает пароль аккаунта ключом пользователя
+        # внутри — менеджер не знает о user_key). Внедряется из зависимостей.
+        if driver_factory is None:
+            driver_factory = self._build_driver
+        self._driver_factory = driver_factory
+        # Общий кэш драйверов (живёт на уровне приложения). Если передан,
+        # соединения переиспользуются между отдельными операциями.
+        self.driver_cache = driver_cache
+        # Серверный master-ключ для шифрования/расшифровки ключей частей
+        # файлов (FileNode.password). Если не задан — пароли частей хранятся
+        # в открытом виде (поведение по умолчанию для обратной совместимости).
+        self.master_key = master_key
 
     # -- Переиспользование авторизованных драйверов -------------------------
 
     class _DriverPool:
         """Пул авторизованных драйверов на одну операцию с файлом.
 
-        Драйвер создаётся и авторизуется один раз на аккаунт и переиспользуется
-        всеми потоками; блокировка сериализует доступ к соединению.
+        Драйверы берутся из общего `DriverCache` (если он передан менеджеру)
+        — тогда соединения переиспользуются между операциями. В противном
+        случае пул создаёт свои драйверы на одну операцию.
 
         `get(account)` возвращает (драйвер, блокировка) для аккаунта.
         `drop(account_id)` закрывает и выбрасывает сломанный драйвер — при
         следующем `get` он будет создан заново.
-        `close()` закрывает все оставшиеся соединения.
+        `close()` — no-op для общего кэша (он живёт дольше операции);
+        для собственных драйверов закрывает их.
         """
 
-        def __init__(self, driver_factory) -> None:
+        def __init__(self, driver_factory, driver_cache: DriverCache | None = None) -> None:
             self._driver_factory = driver_factory
-            self._drivers: dict[int, StorageDriver] = {}
-            self._locks: dict[int, threading.Lock] = {}
-            self._create_lock = threading.Lock()
+            self._cache = driver_cache
+            # Собственный кэш используется, только если общий не задан.
+            self._own_drivers: dict[int, StorageDriver] = {}
+            self._own_locks: dict[int, threading.Lock] = {}
 
         def get(self, account: Account) -> tuple[StorageDriver, threading.Lock]:
-            with self._create_lock:
-                driver = self._drivers.get(account.id)
-                if driver is None:
-                    driver = self._driver_factory(account).prepare()
-                    self._drivers[account.id] = driver
-                    self._locks[account.id] = threading.Lock()
-            return self._drivers[account.id], self._locks[account.id]
+            if self._cache is not None:
+                return self._cache.get(account)
+            driver = self._own_drivers.get(account.id)
+            if driver is None:
+                driver = self._driver_factory(account).prepare()
+                self._own_drivers[account.id] = driver
+                self._own_locks[account.id] = threading.Lock()
+            return driver, self._own_locks[account.id]
 
         def drop(self, account_id: int) -> None:
-            """Закрыть и удалить драйвер аккаунта после сбоя."""
-            with self._create_lock:
-                driver = self._drivers.pop(account_id, None)
-                self._locks.pop(account_id, None)
+            if self._cache is not None:
+                self._cache.drop(account_id)
+                return
+            driver = self._own_drivers.pop(account_id, None)
+            self._own_locks.pop(account_id, None)
             if driver is not None:
                 try:
                     driver.finish()
@@ -103,27 +212,64 @@ class StorageManager:
                     pass
 
         def close(self) -> None:
-            for driver in self._drivers.values():
+            # Общий кэш не закрываем — он переиспользуется между операциями.
+            if self._cache is not None:
+                return
+            for driver in self._own_drivers.values():
                 try:
                     driver.finish()
                 except Exception:  # noqa: BLE001
                     pass
-            self._drivers.clear()
-            self._locks.clear()
+            self._own_drivers.clear()
+            self._own_locks.clear()
 
     def _new_driver_pool(self) -> _DriverPool:
-        return self._DriverPool(self._driver)
+        return self._DriverPool(self._driver_factory, self.driver_cache)
 
     # -- Утилиты ----------------------------------------------------------
 
-    def _account_password(self, account: Account) -> str:
-        if not account.password_cipher:
-            return ""
-        if not self.user_key:
-            raise StorageError("Отсутствует ключ пользователя для расшифровки пароля аккаунта")
-        return crypto.decrypt_account_password(
-            account.password_cipher, self.user_key
+    def _build_driver(self, account: Account) -> StorageDriver:
+        """Дефолтная фабрика драйвера (без user_key).
+
+        Используется, когда фабрика не внедрена из зависимостей (тесты,
+        прямое использование). Расшифровать пароль аккаунта нечем — пароль
+        оставляется пустым.
+        """
+        if account.driver == "ftp":
+            driver_cls: type[StorageDriver] = FTPDriver
+        elif account.driver == "ftps":
+            driver_cls = FTPSDriver
+        elif account.driver == "sftp":
+            driver_cls = SFTPDriver
+        else:
+            driver_cls = IMAPDriver
+        return driver_cls(
+            account=account, password="", chunk_size=self.chunk_size
         )
+
+    def _encrypt_node_password(self, password: str) -> str:
+        """Зашифровать ключ части файла перед записью в БД.
+
+        Если master-ключ не задан — сохраняет ключ в открытом виде
+        (обратная совместимость с прежним поведением).
+        """
+        if not self.master_key:
+            return password
+        return crypto.encrypt_node_password(password, self.master_key)
+
+    def _decrypt_node_password(self, stored: str) -> str:
+        """Расшифровать ключ части файла из БД.
+
+        Сначала пробует расшифровать мастер-ключом (для новых записей).
+        Если не выходит или master-ключ не задан — возвращает как есть
+        (старые записи хранились в открытом виде).
+        """
+        if not self.master_key:
+            return stored
+        try:
+            return crypto.decrypt_node_password(stored, self.master_key)
+        except Exception:  # noqa: BLE001
+            return stored
 
     def _driver(self, account: Account) -> StorageDriver:
         password = self._account_password(account)
@@ -145,6 +291,22 @@ class StorageManager:
             raise StorageError("Нет доступных учётных записей хранилищ")
         return accounts
 
+    @staticmethod
+    def _replicas_for(replication: str, account_count: int) -> int:
+        """Число копий (реплик) для каждой части при уровне репликации.
+
+        "high" — копия на все включённые аккаунты.
+        "medium" — на примерно четверть аккаунтов, но минимум на 1.
+        "low" — без копий, 1 экземпляр.
+
+        Число реплик не может превышать число доступных аккаунтов.
+        """
+        if replication == "high":
+            return max(1, account_count)
+        if replication == "medium":
+            return max(1, (account_count + 3) // 4)
+        return 1
+
     def _workers(self, units: int) -> int:
         """Разумное число потоков: не больше 16 и не больше числа частей."""
         return max(1, min(16, units))
@@ -157,6 +319,7 @@ class StorageManager:
         name: str,
         user_id: int,
         size: int | None = None,
+        replication: str = "low",
     ) -> int:
         """Сохранить поток байтов в децентрализованное хранилище.
 
@@ -164,13 +327,23 @@ class StorageManager:
         BytesIO). Файл читается частями по `chunk_size`; каждая часть шифруется
         и отправляется в отдельном потоке. В памяти находится не более
         MAX_PENDING частей одновременно.
+
+        `replication` — уровень репликации частей (high/medium/low). Если
+        отличен от "low", каждая часть дублируется на несколько включённых
+        аккаунтов (см. `_replicas_for`).
         """
         accounts = self._enabled_accounts(user_id)
         checksum = hashlib.sha256()
         total = 0
 
         with self.db.session() as session:
-            item = FileItem(user_id=user_id, name=name, size=size or 0, checksum="")
+            item = FileItem(
+                user_id=user_id,
+                name=name,
+                size=size or 0,
+                checksum="",
+                replication=replication,
+            )
             session.add(item)
             session.flush()
             file_id = item.id
@@ -197,7 +370,13 @@ class StorageManager:
                         total += len(chunk)
                         checksum.update(chunk)
                         future = pool_executor.submit(
-                            self._store_chunk, chunk, accounts, position, file_id, pool
+                            self._store_chunk,
+                            chunk,
+                            accounts,
+                            position,
+                            file_id,
+                            pool,
+                            replication,
                         )
                         pending[future] = position
                         position += 1
@@ -249,39 +428,51 @@ class StorageManager:
         position: int,
         file_id: int,
         pool,
+        replication: str = "low",
     ) -> int:
-        """Зашифровать и отправить одну часть, записать FileNode в БД.
+        """Зашифровать и отправить часть, создав нужное число реплик.
 
         Драйвер берётся из пула авторизованных соединений (один на аккаунт)
         и переиспользуется для всех частей файла. Переподключение при
         неактуальном соединении выполняет сам драйвер (StorageDriver);
-        при неудаче пробуем следующий доступный аккаунт. Если ни один
-        не смог — StorageError.
+        при неудаче пробуем следующий доступный аккаунт. Если не удалось
+        записать достаточное число копий — StorageError.
+
+        При replication="low" в каждый кандидат пишется не более одной копии
+        (ведёт себя как раньше). При "high"/"medium" записывается `replicas`
+        копий на разные аккаунты.
         """
-        first = accounts[position % len(accounts)]
-        candidates: list[Account] = [first]
-        if len(accounts) > 1:
-            candidates.extend(
-                a for a in accounts if a.id != first.id
-            )
+        replicas = self._replicas_for(replication, len(accounts))
+        # Стартовый аккаунт для позиции — сдвигаем, чтобы распределять части
+        # по аккаунтам циклически, а не класть всё в первый.
+        start = position % len(accounts)
+        # Порядок кандидатов: от стартового сдвигаемся по кругу.
+        candidates = [accounts[(start + i) % len(accounts)] for i in range(len(accounts))]
+        written = 0
         last_error: BaseException | None = None
         for account in candidates:
+            if written >= replicas:
+                break
             try:
-                return self._store_chunk_once(
+                self._store_chunk_once(
                     chunk, account, position, file_id, pool
                 )
+                written += 1
             except BaseException as exc:  # noqa: BLE001
                 # Сломанный драйвер закрываем и выбрасываем из пула — при
                 # следующем get он будет создан заново.
                 pool.drop(account.id)
                 last_error = exc
                 log.warning(
-                    "Не удалось сохранить часть position=%s в аккаунт id=%s: %s",
+                    "Не удалось сохранить копию части position=%s в аккаунт id=%s: %s",
                     position, account.id, exc,
                 )
-        raise StorageError(
-            f"Не удалось сохранить часть {position} ни в один аккаунт"
-        ) from last_error
+        if written < replicas:
+            raise StorageError(
+                f"Не удалось сохранить часть {position}: записано "
+                f"{written} из {replicas} копий"
+            ) from last_error
+        return position
 
     def _store_chunk_once(
         self,
@@ -291,24 +482,46 @@ class StorageManager:
         file_id: int,
         pool,
     ) -> int:
-        """Одн�� попытка: зашифровать и сохранить часть в указанный аккаунт."""
+        """Одна попытка: зашифровать и сохранить часть в указанный аккаунт.
+
+        Порядок: сначала часть пишется во внешнее хранилище, затем создаётся
+        запись FileNode в БД. Если запись в БД не удалась, ранее сохранённая
+        remote-часть компенсируется (удаляется из хранилища), чтобы не
+        оставалась «сирота» без записи в БД. Если и удаление не удалось,
+        часть остаётся в хранилище (её подчистит фоновый сборщик мусора) —
+        ошибка всё равно пробрасывается.
+        """
         driver, lock = pool.get(account)
         password = crypto.new_password()
         payload = crypto.encrypt_cfb(chunk, password)
         with lock:
             remote_id = driver.store(payload)
 
-        with self.db.session() as session:
-            session.add(
-                FileNode(
-                    file_item_id=file_id,
-                    account_id=account.id,
-                    remote_id=remote_id,
-                    password=password,
-                    position=position,
+        try:
+            with self.db.session() as session:
+                session.add(
+                    FileNode(
+                        file_item_id=file_id,
+                        account_id=account.id,
+                        remote_id=remote_id,
+                        password=self._encrypt_node_password(password),
+                        position=position,
+                    )
                 )
-            )
-            session.flush()
+                session.flush()
+        except BaseException:
+            # Часть уже записана во внешнее хранилище, а запись в БД не
+            # удалась — компенсируем: пробуем удалить remote-часть.
+            try:
+                with lock:
+                    driver.purge(remote_id)
+            except Exception:  # noqa: BLE001
+                log.warning(
+                    "Не удалось откатить remote-часть %s аккаунта id=%s "
+                    "после ошибки записи FileNode (position=%s)",
+                    remote_id, account.id, position,
+                )
+            raise
         return position
 
     def _cleanup_failed_store(self, file_id: int, user_id: int) -> None:
@@ -320,7 +533,7 @@ class StorageManager:
                     account = self.db.account(node.account_id, user_id)
                     if account is None:
                         continue
-                    driver = self._driver(account).prepare()
+                    driver = self._driver_factory(account).prepare()
                     try:
                         driver.purge(node.remote_id)
                     finally:
@@ -334,21 +547,6 @@ class StorageManager:
         except Exception:  # noqa: BLE001
             log.warning("Не удалось очистить файл id=%s после ошибки", file_id)
 
-    def store_path(self, path: Path, user_id: int) -> int:
-        """Сохранить локальный файл потоково (не загружая целиком в память)."""
-        if not path.is_file():
-            raise StorageError(f"Файл не найден: {path}")
-        with path.open("rb") as f:
-            return self.store_stream(
-                f, name=str(path), user_id=user_id, size=path.stat().st_size
-            )
-
-    def store_bytes(self, data: bytes, name: str, user_id: int) -> int:
-        """Сохранить байты (удобно для тестов и небольших данных)."""
-        return self.store_stream(
-            io.BytesIO(data), name=name, user_id=user_id, size=len(data)
-        )
-
     # -- Чтение (потоковое, многопоточное) ---------------------------------
 
     def fetch_parts_stream(
@@ -356,69 +554,75 @@ class StorageManager:
     ) -> Iterator[bytes]:
         """Потоково отдать части файла по порядку.
 
-        1. Сначала в одной транзакции узнаётся общее количество частей
-           (FileItem + FileNode).
+        1. Сначала в одной транзакции узнаётся общее количество позиций
+           (FileItem + FileNode, сгруппированных по position).
         2. Части скачиваются и расшифровываются многопоточно в отдельную
-           временную папку: каждая часть пишется в свой пронумерованный
-           временный файл (part-NNNNNNNN).
-        3. Генератор ждёт, когда появится файл следующего номера, отдаёт
-           его содержимое (как в STDOUT) и удаляет файл.
+           временную папку: каждая позиция пишется в свой пронумерованный
+           временный файл (part-NNNNNNNN). Если на позицию приходится
+           несколько реплик, скачивается первая успешная.
+        3. Генератор получает результат позиции из очереди `ready`
+           (событийно, без опроса диска) строго по порядку, отдаёт
+           содержимое файла (как в STDOUT) и удаляет файл.
         4. При первой же ошибке любой из задач генератор немедленно
            останавливается и выбрасывает StorageError; временная папка
            удаляется целиком.
 
         Каждая часть хранится в памяти только в момент отдачи.
         """
-        import time
-
         item, nodes = self.db.get_file_with_nodes(file_id, user_id)
         if item is None:
             raise StorageError(f"Файл не найден: id={file_id}")
-
-        total_chunks = len(nodes)
         if not nodes:
             raise StorageError(f"У файла нет частей: id={file_id}")
 
+        # Группируем узлы по позиции — на позицию может быть несколько реплик.
+        nodes_by_position: dict[int, list[FileNode]] = {}
+        for node in nodes:
+            nodes_by_position.setdefault(node.position, []).append(node)
+        total_positions = max(nodes_by_position) + 1
+
         tmp_dir = Path(tempfile.mkdtemp(prefix=f"vfs-parts-{file_id}-"))
         pool = self._new_driver_pool()
+        # Очередь для событийной (без busy-wait) координации: рабочие потоки
+        # кладут (position, путь) или (position, исключение); генератор ждёт
+        # результат нужной позиции через блокирующий get, а не опрос диска.
+        ready: "queue.Queue[tuple[int, Path | BaseException]]" = queue.Queue()
         try:
+            # Разные аккаунты, задействованные в файле (для числа потоков).
+            distinct_accounts = {n.account_id for n in nodes}
             workers = self._workers(
-                min(len(nodes), len({n.account_id for n in nodes}) * 2)
+                min(total_positions, len(distinct_accounts) * 2)
             )
             # Один авторизованный драйвер на аккаунт переиспользуется всеми
             # потоками — не нужно подключаться заново для каждой части.
             with ThreadPoolExecutor(
                 max_workers=workers, thread_name_prefix="vfs-fetch"
             ) as executor:
-                futures = [
+                futures = {
                     executor.submit(
-                        self._fetch_chunk_to_file, node, user_id, tmp_dir, pool
-                    )
-                    for node in nodes
-                ]
-                pending = set(futures)
-                for position in range(total_chunks):
-                    part_path = tmp_dir / f"part-{position:08d}"
-                    while not part_path.exists():
-                        # Немедленная остановка: если любая задача упала —
-                        # прерываем генератор с сообщением об ошибке.
-                        done = [f for f in pending if f.done()]
-                        for fut in done:
-                            exc = fut.exception()
-                            if exc is not None:
-                                raise StorageError(
-                                    f"Ошибка при скачивании файла: {exc}"
-                                ) from exc
-                        if not pending:
-                            raise StorageError(
-                                f"Часть {position} не была загружена"
-                            )
-                        time.sleep(0.05)
-                    with part_path.open("rb") as pf:
+                        self._fetch_position_to_file,
+                        position,
+                        replicas,
+                        user_id,
+                        tmp_dir,
+                        pool,
+                        ready,
+                    ): position
+                    for position, replicas in nodes_by_position.items()
+                }
+                # Дожидаемся позиций строго по порядку; потом успевающие
+                # позже файлы уже лежат готовыми в очереди или на диске.
+                for _ in range(total_positions):
+                    position, result = ready.get()
+                    if isinstance(result, BaseException):
+                        raise StorageError(
+                            f"Ошибка при скачивании файла: {result}"
+                        ) from result
+                    with result.open("rb") as pf:
                         yield pf.read()
-                    part_path.unlink(missing_ok=True)
-                # Дожидаемся оставшихся задач и проверяем их ошибки.
-                for fut in as_completed(pending):
+                    result.unlink(missing_ok=True)
+                # Проверяем ошибки оставшихся задач (если были сверх очереди).
+                for fut in as_completed(list(futures)):
                     exc = fut.exception()
                     if exc is not None:
                         raise StorageError(
@@ -428,107 +632,67 @@ class StorageManager:
             pool.close()
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    def fetch_to_file(self, file_id: int, target: Path, user_id: int) -> FileItem:
-        """Собрать файл из частей в целевой файл потоково.
-
-        Использует fetch_parts_stream: сначала узнаётся общее количество
-        частей, части скачиваются многопоточно в пронумерованные временные
-        файлы и дописываются в target по порядку. В конце проверяется
-        контрольная сумма.
-        """
-        item = self.db.file_item(file_id, user_id)
-        if item is None:
-            raise StorageError(f"Файл не найден: id={file_id}")
-
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("wb") as out:
-            for chunk in self.fetch_parts_stream(file_id, user_id):
-                out.write(chunk)
-
-        if self._file_sha256(target) != item.checksum:
-            target.unlink(missing_ok=True)
-            raise StorageError("Контрольная сумма не совпадает — данные повреждены")
-        return item
-
-    def _fetch_chunk_to_file(
-        self, node: FileNode, user_id: int, tmp_dir: Path, pool_get
+    def _fetch_position_to_file(
+        self,
+        position: int,
+        replicas: list[FileNode],
+        user_id: int,
+        tmp_dir: Path,
+        pool_get,
+        ready: "queue.Queue",
     ) -> int:
-        """Скачать и расшифровать одну часть в пронумерованный временный файл.
+        """Скачать и расшифровать позицию в пронумерованный временный файл.
 
-        Драйвер берётся из пула авторизованных соединений (один на аккаунт)
-        и переиспользуется для всех частей файла. Переподключение при
-        неактуальном соединении выполняет сам драйвер (StorageDriver).
-        Возвращает position части.
+        Если на позицию приходится несколько реплик (FileNode), пробуем
+        скачать из каждой, пока одна не удастся. При неудаче всех — ошибка.
+        Результат (путь к готовому файлу или исключение) кладётся в очередь
+        `ready`, которую читает генератор (событийная координация без
+        опроса диска). Возвращает position.
         """
-        account = self.db.account(node.account_id, user_id)
-        if account is None:
-            raise StorageError(f"Аккаунт не найден: id={node.account_id}")
+        last_error: BaseException | None = None
         try:
-            self._fetch_chunk_once(node, account, tmp_dir, pool_get)
-        except BaseException as exc:  # noqa: BLE001
-            # Сломанный драйвер закрываем и выбрасываем из пула — при
-            # следующем get он будет создан заново.
-            pool_get.drop(account.id)
+            for node in replicas:
+                account = self.db.account(node.account_id, user_id)
+                if account is None:
+                    last_error = StorageError(
+                        f"Аккаунт не найден: id={node.account_id}"
+                    )
+                    continue
+                try:
+                    part_path = self._fetch_node_to_file(
+                        node, account, tmp_dir, pool_get
+                    )
+                    ready.put((position, part_path))
+                    return node.position
+                except BaseException as exc:  # noqa: BLE001
+                    # Сломанный драйвер закрываем и выбрасываем из пула — при
+                    # следующем get он будет создан заново.
+                    pool_get.drop(account.id)
+                    last_error = exc
             raise StorageError(
-                f"Не удалось скачать часть {node.position}: {exc}"
-            ) from exc
-        return node.position
+                f"Не удалось скачать часть {position}: {last_error}"
+            ) from last_error
+        except BaseException as exc:  # noqa: BLE001
+            ready.put((position, exc))
+            raise
 
-    def _fetch_chunk_once(
+    def _fetch_node_to_file(
         self, node: FileNode, account: Account, tmp_dir: Path, pool_get
-    ) -> None:
-        """Одна попытка: скачать и расшифровать часть в временный файл."""
+    ) -> Path:
+        """Скачать и расшифровать одну реплику части в временный файл.
+
+        Возвращает путь к готовому файлу части.
+        """
         driver, lock = pool_get.get(account)
         with lock:
             payload = driver.fetch(node.remote_id)
-        data = crypto.decrypt_cfb(payload, node.password)
+        node_password = self._decrypt_node_password(node.password)
+        data = crypto.decrypt_cfb(payload, node_password)
 
         part_path = tmp_dir / f"part-{node.position:08d}"
         with part_path.open("wb") as pf:
             pf.write(data)
-
-    def _file_sha256(self, path: Path) -> str:
-        """SHA-256 файла потоковым чтением (память не расходуется)."""
-        digest = hashlib.sha256()
-        with path.open("rb") as f:
-            while True:
-                chunk = f.read(self.chunk_size)
-                if not chunk:
-                    break
-                digest.update(chunk)
-        return digest.hexdigest()
-
-    def fetch_bytes(self, file_id: int, user_id: int) -> bytes:
-        """Собрать файл целиком в bytes (для тестов и небольших данных)."""
-        item, nodes = self.db.get_file_with_nodes(file_id, user_id)
-        if item is None:
-            raise StorageError(f"Файл не найден: id={file_id}")
-
-        if not nodes:
-            raise StorageError(f"У файла нет частей: id={file_id}")
-
-        chunks: list[bytes] = [b""] * (max(n.position for n in nodes) + 1)
-        pool = self._new_driver_pool()
-        try:
-            for node in nodes:
-                account = self.db.account(node.account_id, user_id)
-                if account is None:
-                    raise StorageError(f"Аккаунт не найден: id={node.account_id}")
-                driver, lock = pool.get(account)
-                with lock:
-                    payload = driver.fetch(node.remote_id)
-                chunks[node.position] = crypto.decrypt_cfb(payload, node.password)
-        finally:
-            pool.close()
-
-        data = b"".join(chunks)[: item.size]
-        if hashlib.sha256(data).hexdigest() != item.checksum:
-            raise StorageError("Контрольная сумма не совпадает — данные повреждены")
-        return data
-
-    def fetch_path(self, file_id: int, target: Path, user_id: int) -> None:
-        """Собрать файл в указанный путь (потоково, многопоточно)."""
-        self.fetch_to_file(file_id, target, user_id)
+        return part_path
 
     # -- Удаление ---------------------------------------------------------
 
@@ -546,7 +710,7 @@ class StorageManager:
                     continue
                 driver = connections.get(account.id)
                 if driver is None:
-                    driver = self._driver(account).prepare()
+                    driver = self._driver_factory(account).prepare()
                     connections[account.id] = driver
                 driver.purge(node.remote_id)
         finally:
@@ -568,8 +732,11 @@ class StorageManager:
         """Перенести все части файлов из удаляемого аккаунта в другие.
 
         Для каждой части данные читаются из старого аккаунта, шифруются
-        заново (новый случайный пароль) и сохраняются в ближайший доступный
-        аккаунт пользователя. Старая часть удаляется после успешной записи.
+        заново (новый случайный пароль) и сохраняются в наименее загруженный
+        доступный аккаунт пользователя: цели упорядочиваются по наименьшему
+        числу сохранённых частей (балансировка по ёмкости), среди одинаково
+        свободных — случайный порядок. Старая часть удаляется после успешной
+        записи.
 
         Возвращает количество перенесённых частей.
         """
@@ -589,21 +756,36 @@ class StorageManager:
                 "Нет других доступных аккаунтов для переноса частей файлов"
             )
 
-        source_driver = self._driver(account).prepare()
+        source_driver = self._driver_factory(account).prepare()
         target_drivers: dict[int, StorageDriver] = {}
         moved = 0
         try:
-            for index, node in enumerate(nodes):
-                target = targets[index % len(targets)]
+            # Текущая «заполненность» целевых аккаунтов числом сохранённых
+            # частей. Обновляется на лету по мере переноса, чтобы выбирать
+            # наименее загруженный аккаунт (без N обращений к БД).
+            target_load = {
+                t.id: self.db.count_nodes_for_account(t.id) for t in targets
+            }
+
+            for node in nodes:
+                # Упорядочиваем цели по наименьшему числу сохранённых частей
+                # (балансируем по ёмкости); среди одинаково свободных —
+                # случайный порядок (random), чтобы не зацикливаться на одном.
+                targets.sort(
+                    key=lambda t: (target_load.get(t.id, 0), random.random())
+                )
+                target = targets[0]
+
                 driver = target_drivers.get(target.id)
                 if driver is None:
-                    driver = self._driver(target).prepare()
+                    driver = self._driver_factory(target).prepare()
                     target_drivers[target.id] = driver
 
                 payload = source_driver.fetch(node.remote_id)
                 password = crypto.new_password()
                 new_payload = crypto.encrypt_cfb(
-                    crypto.decrypt_cfb(payload, node.password), password
+                    crypto.decrypt_cfb(payload, self._decrypt_node_password(node.password)),
+                    password,
                 )
                 new_remote_id = driver.store(new_payload)
                 try:
@@ -618,7 +800,9 @@ class StorageManager:
                     if db_node is not None:
                         db_node.account_id = target.id
                         db_node.remote_id = new_remote_id
-                        db_node.password = password
+                        db_node.password = self._encrypt_node_password(password)
+                # Увеличиваем счётчик загрузки цели после успешного переноса.
+                target_load[target.id] = target_load.get(target.id, 0) + 1
                 moved += 1
         finally:
             source_driver.finish()

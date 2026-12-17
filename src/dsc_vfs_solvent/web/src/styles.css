@@ -362,6 +362,11 @@ p {
   color: var(--warning);
 }
 
+.badge--high {
+  background: rgb(248 113 113 / 0.15);
+  color: var(--danger);
+}
+
 /* -- Тосты -------------------------------------------------------------- */
 .toast {
   position: fixed;

@@ -104,6 +104,7 @@ class FileOut(BaseModel):
     name: str
     size: int
     checksum: str
+    replication: str = "low"
     created_at: dt.datetime
 
 

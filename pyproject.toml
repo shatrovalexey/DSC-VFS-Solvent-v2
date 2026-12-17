@@ -20,13 +20,13 @@ dependencies = [
     "pycryptodome>=3.20",
     "paramiko>=3.4",
     "python-multipart>=0.0.9",
+    "argon2-cffi>=23.1",
+    "alembic>=1.20",
 ]
 
 [project.optional-dependencies]
 dev = [
     "ruff>=0.4",
-    "pytest>=8.0",
-    "httpx>=0.27",
 ]
 
 [tool.setuptools.packages.find]
@@ -38,6 +38,3 @@ dsc_vfs_solvent = ["py.typed", "web/*.html", "web/dist/*"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]

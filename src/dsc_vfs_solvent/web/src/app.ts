@@ -31,6 +31,7 @@ interface FileItem {
   id: number;
   name: string;
   size: number;
+  replication: string;
   created_at: string;
 }
 
@@ -125,6 +126,8 @@ createApp(
         accLogin: "",
         accPass: "",
         accPath: "",
+        // Уровень репликации для новых файлов
+        fileReplication: "low",
         adminSearch: "",
 
         // Данные
@@ -156,6 +159,18 @@ createApp(
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
         return (bytes / 1048576).toFixed(2) + " MB";
+      },
+
+      replLabel(value: string): string {
+        if (value === "high") return "критичный";
+        if (value === "medium") return "важный";
+        return "обычный";
+      },
+
+      replBadgeClass(value: string): string {
+        if (value === "high") return "badge--high";
+        if (value === "medium") return "badge--warn";
+        return "badge--off";
       },
 
       formatBanDate(value: string | null): string {
@@ -438,7 +453,10 @@ createApp(
         fd.append("file", file);
         this.uploading = true;
         try {
-          await this.api("/files", { method: "POST", headers: {}, body: fd });
+          await this.api(
+            "/files?replication=" + encodeURIComponent(this.fileReplication),
+            { method: "POST", headers: {}, body: fd },
+          );
           this.toast("Файл загружен");
           await this.loadFiles();
         } catch (e) {

@@ -40,6 +40,10 @@ class AppSettings(BaseModel):
     # RSA-пара сервера для передачи ключей пользователей (генерируется сама).
     rsa_private_pem: str = ""
     rsa_public_pem: str = ""
+    # Серверный master-ключ для шифрования ключей частей файлов
+    # (FileNode.password). Генерируется при первом запуске; хранится только
+    # в конфигурации сервера, в БД не попадает.
+    master_key: str = ""
     log_level: str = "INFO"
     config_file: Path = Path("config/settings.json")
 
@@ -61,6 +65,16 @@ class AppSettings(BaseModel):
         self.rsa_private_pem = private_pem
         self.rsa_public_pem = public_pem
         self.save()
+
+    def ensure_master_key(self) -> str:
+        """Сгенерировать серверный master-ключ, если его ещё нет.
+
+        Возвращает master-ключ (для шифрования/расшифровки ключей частей).
+        """
+        if not self.master_key:
+            self.master_key = crypto.generate_master_key()
+            self.save()
+        return self.master_key
 
     @classmethod
     def load(cls, path: Path | None = None) -> "AppSettings":

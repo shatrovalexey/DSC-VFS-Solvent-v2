@@ -88,6 +88,11 @@
                 class="input input--file"
                 aria-label="Выбрать файл"
               >
+              <select v-model="fileReplication" class="select" aria-label="Уровень репликации">
+                <option value="low">Надёжность: обычный</option>
+                <option value="medium">Надёжность: важный (копии на 1/4)</option>
+                <option value="high">Надёжность: критичный (копии на все)</option>
+              </select>
               <button type="submit" class="btn" :disabled="uploading">
                 {{ uploading ? 'Загрузка…' : 'Загрузить' }}
               </button>
@@ -122,6 +127,7 @@
                   <th>ID</th>
                   <th>Имя</th>
                   <th>Размер</th>
+                  <th>Надёжность</th>
                   <th>Дата</th>
                   <th></th>
                 </tr>
@@ -131,6 +137,7 @@
                   <td>{{ f.id }}</td>
                   <td>{{ f.name }}</td>
                   <td>{{ formatSize(f.size) }}</td>
+                  <td><span class="badge" :class="replBadgeClass(f.replication)">{{ replLabel(f.replication) }}</span></td>
                   <td>{{ new Date(f.created_at).toLocaleString() }}</td>
                   <td>
                     <div class="cell-actions">

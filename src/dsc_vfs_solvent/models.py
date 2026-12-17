@@ -195,6 +195,12 @@ class FileItem(Base):
     size: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # SHA-256 контрольная сумма содержимого файла (для проверки целостности).
     checksum: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    # Уровень репликации: "high" — копия каждой части на все включённые
+    # аккаунты; "medium" — на примерно четверть аккаунтов (минимум 1);
+    # "low" — без копий (один экземпляр каждой части).
+    replication: Mapped[str] = mapped_column(
+        String(16), default="low", nullable=False, index=True
+    )
     # Дата и время загрузки/создания файла.
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -506,6 +506,21 @@ class Database:
                 or 0
             )
 
+    def count_nodes_for_accounts(self, user_id: int) -> dict[int, int]:
+        """Число частей по каждому аккаунту пользователя одним запросом.
+
+        Используется для списка аккаунтов (вместо N отдельных COUNT-запросов)
+        и для балансировки переноса частей. Возвращает {account_id: nodes_count}.
+        """
+        with self.session() as s:
+            rows = s.execute(
+                select(FileNode.account_id, func.count(FileNode.id))
+                .join(Account, Account.id == FileNode.account_id)
+                .where(Account.user_id == user_id)
+                .group_by(FileNode.account_id)
+            ).all()
+            return {account_id: count for account_id, count in rows}
+
     def file_items_with_nodes_in_account(
         self, account_id: int, user_id: int
     ) -> list[FileItem]:

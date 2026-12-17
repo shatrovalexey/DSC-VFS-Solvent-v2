@@ -20,11 +20,18 @@ import secrets
 
 from Crypto.Cipher import AES, PKCS1_OAEP
 from Crypto.PublicKey import RSA
+from argon2 import low_level as argon2
 
 AES_KEY_SIZE = 32  # AES-256
 BLOCK_SIZE = AES.block_size  # 16 байт
 SALT_SIZE = 16
 ITERATIONS = 200_000
+
+# Параметры Argon2id для хэширования паролей пользователей.
+ARGON2_TIME_COST = 3
+ARGON2_MEMORY_KIB = 65536  # 64 MiB
+ARGON2_PARALLELISM = 4
+ARGON2_HASH_LEN = 32
 
 
 def derive_key(password: str, salt: bytes) -> bytes:
@@ -84,14 +91,62 @@ def new_password(length: int = 32) -> str:
 
 
 def hash_password(password: str) -> str:
-    """Проверочная метка пароля: salt$hex_hmac."""
+    """Хеш пароля пользователя через Argon2id.
+
+    Формат строки: `argon2id$v=19$m=<mem>,t=<time>,p=<par>$<salt_b64>$<hash_b64>`.
+    Соль — случайная, параметры хранятся в самой строке, поэтому их можно
+    менять без потери совместимости с уже сохранёнными хешами.
+    """
     salt = secrets.token_bytes(SALT_SIZE)
-    digest = hmac.new(salt, password.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{salt.hex()}${digest}"
+    raw = argon2.hash_secret_raw(
+        secret=password.encode("utf-8"),
+        salt=salt,
+        time_cost=ARGON2_TIME_COST,
+        memory_cost=ARGON2_MEMORY_KIB,
+        parallelism=ARGON2_PARALLELISM,
+        hash_len=ARGON2_HASH_LEN,
+        type=argon2.Type.ID,
+        version=argon2.VERSION,
+    )
+    salt_b64 = base64.b64encode(salt).decode("ascii")
+    hash_b64 = base64.b64encode(raw).decode("ascii")
+    return (
+        f"argon2id$v=19$m={ARGON2_MEMORY_KIB},t={ARGON2_TIME_COST},"
+        f"p={ARGON2_PARALLELISM}${salt_b64}${hash_b64}"
+    )
 
 
 def verify_password(password: str, stored: str) -> bool:
-    """Проверить пароль по сохранённой метке."""
+    """Проверить пароль по сохранённому хешу (Argon2id).
+
+    Поддерживается и устаревший формат `salt$hmac` (PBKDF2-эпоха): такие
+    записи продолжают проверяться, но новые хеши всегда Argon2id.
+    """
+    if not stored:
+        return False
+    try:
+        parts = stored.split("$")
+        if parts[0] == "argon2id":
+            # argon2id $ v=19 $ m=..,t=..,p=.. $ salt $ hash
+            params = dict(
+                item.split("=") for item in parts[2].split(",")
+            )
+            salt = base64.b64decode(parts[3].encode("ascii"))
+            expected = base64.b64decode(parts[4].encode("ascii"))
+            actual = argon2.hash_secret_raw(
+                secret=password.encode("utf-8"),
+                salt=salt,
+                time_cost=int(params["t"]),
+                memory_cost=int(params["m"]),
+                parallelism=int(params["p"]),
+                hash_len=len(expected),
+                type=argon2.Type.ID,
+                version=19,
+            )
+            return hmac.compare_digest(actual, expected)
+    except (ValueError, AttributeError, KeyError, IndexError):
+        pass
+    # Устаревший формат: salt$hmac.
     try:
         salt_hex, digest = stored.split("$", 1)
         salt = bytes.fromhex(salt_hex)
@@ -138,6 +193,30 @@ def decrypt_account_password(cipher_b64: str, user_key: str) -> str:
     return decrypt_gcm(payload, user_key).decode("utf-8")
 
 
+# -- Ключи частей файлов (серверный master-ключ) ------------------------------
+
+def generate_master_key() -> str:
+    """Сгенерировать серверный master-ключ (256 бит, hex-строка)."""
+    return secrets.token_hex(32)
+
+
+def encrypt_node_password(password: str, master_key: str) -> str:
+    """Зашифровать ключ части файла серверным master-ключом (AES-256-GCM).
+
+    Служит защитой при компрометации БД: открытый ключ части (FileNode.password)
+    в базе не хранится — только шифротекст, расшифруемый мастер-ключом, который
+    в БД отсутствует (хранится в настройках сервера).
+    """
+    payload = encrypt_gcm(password.encode("utf-8"), master_key)
+    return base64.b64encode(payload).decode("ascii")
+
+
+def decrypt_node_password(cipher_b64: str, master_key: str) -> str:
+    """Расшифровать ключ части файла серверным master-ключом."""
+    payload = base64.b64decode(cipher_b64.encode("ascii"))
+    return decrypt_gcm(payload, master_key).decode("utf-8")
+
+
 # -- RSA-ключи сервера (транспорт ключей пользователя) -----------------------
 
 def generate_rsa_keypair() -> tuple[str, str]:
@@ -146,13 +225,6 @@ def generate_rsa_keypair() -> tuple[str, str]:
     private_pem = key.export_key().decode("ascii")
     public_pem = key.publickey().export_key().decode("ascii")
     return private_pem, public_pem
-
-
-def rsa_encrypt(data: bytes, public_key_pem: str) -> str:
-    """Зашифровать данные открытым ключом сервера (RSA-OAEP, base64)."""
-    key = RSA.import_key(public_key_pem)
-    cipher = PKCS1_OAEP.new(key)
-    return base64.b64encode(cipher.encrypt(data)).decode("ascii")
 
 
 def rsa_decrypt(ciphertext_b64: str, private_key_pem: str) -> bytes:
