@@ -298,8 +298,9 @@ package.json                    # dev-зависимости и npm-скрипт
   Executor создаётся один раз в `api/deps.bootstrap`.
 * Rate-лимит: эндпоинты аутентификации (`login`, `register`, `verify`,
   `forgot-password`) ограничены по числу запросов с одного IP — не более
-  `AUTH_RATE_LIMIT` (20) за `AUTH_RATE_WINDOW` (60 секунд) через in-memory
-  `ratelimit.RateLimiter`; при превышении — HTTP 429. Дополнительно для
+  `AppSettings.rate_limit_max` (по умолчанию 20) за `rate_limit_window`
+  (по умолчанию 60) секунд через in-memory `ratelimit.RateLimiter`;
+  при превышении — HTTP 429. Дополнительно для
   `register`, `verify` и `forgot-password` действует лимит по **e-mail**
   (ключ — адрес), чтобы один адрес нельзя было заваливать кодами и сбросами.
 * `_process_upload` строит `StorageManager` через
@@ -361,6 +362,8 @@ db_host=127.0.0.1, db_port=5432, db_user=postgres, db_password, db_name;
 DSN собирается методом database_url(). data_dir=data, chunk_size=1 МБ
 (мин. 64 КБ), api_host=127.0.0.1, api_port=8000,
 upload_workers=4 (макс. число параллельных фоновых загрузок),
+rate_limit_max=20 / rate_limit_window=60 (лимит частоты запросов к
+auth-эндпоинтам, env RATE_LIMIT_MAX/RATE_LIMIT_WINDOW),
 rsa_private_pem/rsa_public_pem (RSA-пара сервера для передачи ключей
 пользователей, генерируется при первом запуске), master_key (серверный ключ
 для шифрования ключей частей файлов FileNode.password, генерируется при первом

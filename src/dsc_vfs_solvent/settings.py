@@ -32,6 +32,11 @@ class AppSettings(BaseModel):
     # Ограничивает число потоков воркеров и пиковое потребление соединений
     # к хранилищам и БД при параллельных upload-задачах.
     upload_workers: int = Field(default=4, ge=1, le=64)
+    # Ограничение частоты запросов к эндпоинтам аутентификации:
+    # максимум rate_limit_max событий (по IP или e-mail) за rate_limit_window
+    # секунд — защита от brute-force и перебора кодов.
+    rate_limit_max: int = Field(default=20, ge=1, le=10_000)
+    rate_limit_window: int = Field(default=60, ge=1, le=86_400)
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # SMTP для отправки писем (код подтверждения e-mail, восстановление пароля).
@@ -114,6 +119,8 @@ class AppSettings(BaseModel):
             "SMTP_FROM": "smtp_from",
             "LOG_LEVEL": "log_level",
             "UPLOAD_WORKERS": "upload_workers",
+            "RATE_LIMIT_MAX": "rate_limit_max",
+            "RATE_LIMIT_WINDOW": "rate_limit_window",
         }
         result: dict = {}
         for env_name, field in env_map.items():

@@ -58,8 +58,9 @@
 * **Rate limiting (ограничение частоты запросов)**: эндпоинты аутентификации
   (`/api/auth/login`, `/api/auth/register`, `/api/auth/verify`,
   `/api/auth/forgot-password`) ограничены по количеству запросов с одного IP —
-  не более **20 запросов за 60 секунд** (in-memory, настраивается константами
-  `AUTH_RATE_LIMIT` / `AUTH_RATE_WINDOW` в `api/deps.py`). При превышении
+  не более **20 запросов за 60 секунд** (по умолчанию; in-memory). Значения
+  настраиваются через `AppSettings` (`rate_limit_max` / `rate_limit_window`,
+  env `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW`). При превышении
   возвращается ошибка `429 Too Many Requests`.
   Дополнительно для `register`, `verify` и `forgot-password` действует лимит
   по **e-mail** (ключ — сам адрес): один адрес нельзя заваливать кодами
@@ -185,6 +186,8 @@ docker compose logs -f app
 | `SMTP_USER` / `SMTP_PASSWORD` | пусто | Учётные данные SMTP |
 | `SMTP_FROM` | `noreply@ashatrov.ru` | Отправитель писем |
 | `UPLOAD_WORKERS` | `4` | Макс. число параллельных фоновых загрузок файлов |
+| `RATE_LIMIT_MAX` | `20` | Макс. запросов к auth-эндпоинтам за окно |
+| `RATE_LIMIT_WINDOW` | `60` | Окно ограничения частоты запросов, сек |
 
 Данные PostgreSQL хранятся в volume `pgdata`, конфиг и RSA-ключи —
 в volume `appdata` (`/app/config`). Остановка с удалением контейнеров:

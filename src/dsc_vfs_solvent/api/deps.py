@@ -27,12 +27,6 @@ from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
 
 _bearer = HTTPBearer(auto_error=False)
 
-# Ограничение частоты запросов на эндпоинты аутентификации:
-# не более AUTH_RATE_LIMIT запросов с одного ключа (IP) за AUTH_RATE_WINDOW
-# секунд — защита от brute-force и перебора кодов.
-AUTH_RATE_LIMIT = 20
-AUTH_RATE_WINDOW = 60
-
 
 def get_app_settings() -> AppSettings:
     return AppSettings.load()
@@ -233,11 +227,16 @@ class _AppState:
 app_state = _AppState()
 
 
-def get_auth_limiter() -> ratelimit.RateLimiter:
-    """Вернуть общий ограничитель частоты запросов аутентификации."""
+def get_auth_limiter(settings: SettingsDep) -> ratelimit.RateLimiter:
+    """Вернуть общий ограничитель частоты запросов аутентификации.
+
+    Параметры окна (rate_limit_max / rate_limit_window) берутся из
+    AppSettings и применяются при создании лимитера.
+    """
     if app_state.auth_limiter is None:
         app_state.auth_limiter = ratelimit.RateLimiter(
-            limit=AUTH_RATE_LIMIT, window=AUTH_RATE_WINDOW
+            limit=settings.rate_limit_max,
+            window=settings.rate_limit_window,
         )
     return app_state.auth_limiter
 
@@ -265,5 +264,5 @@ def bootstrap(settings: AppSettings) -> None:
         max_workers=settings.upload_workers, thread_name_prefix="vfs-upload"
     )
     app_state.auth_limiter = ratelimit.RateLimiter(
-        limit=AUTH_RATE_LIMIT, window=AUTH_RATE_WINDOW
+        limit=settings.rate_limit_max, window=settings.rate_limit_window
     )
