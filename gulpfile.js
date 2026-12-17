@@ -57,8 +57,8 @@ async function scripts() {
 }
 
 // -- Очистка -------------------------------------------------------------
-function clean() {
-  return del([DIST_DIR]);
+async function clean() {
+  await del.deleteAsync([DIST_DIR]);
 }
 
 // -- Наблюдение ----------------------------------------------------------

@@ -35,6 +35,17 @@ interface FileItem {
   created_at: string;
 }
 
+interface UploadTaskOut {
+  task_id: number;
+  status: "pending" | "running" | "done" | "failed";
+  name: string;
+  replication: string;
+  processed_chunks: number;
+  file_item_id: number | null;
+  error: string;
+  created_at: string;
+}
+
 interface AccountItem {
   id: number;
   driver: string;
@@ -141,6 +152,10 @@ createApp(
         dragActive: false,
         toastMessage: "",
         toastError: false,
+        // Прогресс фоновой загрузки (GET /files/tasks/{id})
+        uploadStatus: "",
+        uploadError: "",
+        _uploadTimer: undefined as ReturnType<typeof setInterval> | undefined,
       };
     },
 
@@ -452,17 +467,68 @@ createApp(
         const fd = new FormData();
         fd.append("file", file);
         this.uploading = true;
+        this.uploadStatus = "Приём файла…";
+        this.uploadError = "";
         try {
-          await this.api(
+          const accepted = await this.api(
             "/files?replication=" + encodeURIComponent(this.fileReplication),
             { method: "POST", headers: {}, body: fd },
           );
-          this.toast("Файл загружен");
-          await this.loadFiles();
+          if (accepted && typeof accepted.task_id === "number") {
+            this.uploadStatus = "Обработка…";
+            await this.pollUploadStatus(accepted.task_id);
+          } else {
+            this.uploadStatus = "";
+            this.toast("Файл загружен");
+            await this.loadFiles();
+          }
         } catch (e) {
+          this.uploadStatus = "";
+          this.uploadError = (e as Error).message;
           this.toast((e as Error).message, true);
         } finally {
           this.uploading = false;
+        }
+      },
+
+      // Опрос статуса фоновой загрузки до завершения (done/failed).
+      async pollUploadStatus(taskId: number): Promise<void> {
+        try {
+          this._uploadTimer = setInterval(async () => {
+            try {
+              const task: UploadTaskOut = await this.api(
+                "/files/tasks/" + taskId,
+              );
+              const chunks = task.processed_chunks;
+              this.uploadStatus =
+                task.status === "pending"
+                  ? "Ожидание…"
+                  : task.status === "running"
+                    ? `Обработка… частей обработано: ${chunks}`
+                    : task.status === "done"
+                      ? "Готово"
+                      : "Ошибка";
+              if (task.status === "done" || task.status === "failed") {
+                clearInterval(this._uploadTimer);
+                this._uploadTimer = undefined;
+                this.uploadStatus = "";
+                if (task.status === "failed") {
+                  this.uploadError = task.error || "Ошибка загрузки";
+                  this.toast(this.uploadError, true);
+                } else {
+                  this.toast("Файл загружен");
+                }
+                await this.loadFiles();
+              }
+            } catch (e) {
+              clearInterval(this._uploadTimer);
+              this._uploadTimer = undefined;
+              this.uploadStatus = "";
+              this.toast((e as Error).message, true);
+            }
+          }, 1500);
+        } catch (e) {
+          /* poll start */
         }
       },
 
@@ -530,9 +596,11 @@ createApp(
       },
 
       async removeAccount(id: number): Promise<void> {
-        const acc = this.accounts.find((a) => a.id === id);
+        const acc = this.accounts.find((a: AccountItem) => a.id === id);
         const nodesCount = acc ? acc.nodes_count || 0 : 0;
-        const otherEnabled = this.accounts.some((a) => a.id !== id && a.enabled);
+        const otherEnabled = this.accounts.some(
+          (a: AccountItem) => a.id !== id && a.enabled,
+        );
 
         if (nodesCount > 0 && !otherEnabled) {
           if (

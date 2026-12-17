@@ -437,9 +437,11 @@ class StorageManager:
 
         Драйвер берётся из пула авторизованных соединений (один на аккаунт)
         и переиспользуется для всех частей файла. Переподключение при
-        неактуальном соединении выполняет сам драйвер (StorageDriver);
-        при неудаче пробуем следующий доступный аккаунт. Если не удалось
-        записать достаточное число копий — StorageError.
+        неактуальном соединении выполняет сам драйвер (StorageDriver).
+        Реплики на разных аккаунтах записываются **параллельно** (независимые
+        блокировки драйверов и отдельные сессии БД), поэтому копии не ждут
+        друг друга. Если не удалось записать достаточное число копий —
+        StorageError.
 
         При replication="low" в каждый кандидат пишется не более одной копии
         (ведёт себя как раньше). При "high"/"medium" записывается `replicas`
@@ -450,26 +452,37 @@ class StorageManager:
         # по аккаунтам циклически, а не класть всё в первый.
         start = position % len(accounts)
         # Порядок кандидатов: от стартового сдвигаемся по кругу.
-        candidates = [accounts[(start + i) % len(accounts)] for i in range(len(accounts))]
+        candidates = [
+            accounts[(start + i) % len(accounts)] for i in range(len(accounts))
+        ][:replicas]
+        # Реплики на разных аккаунтах пишутся параллельно (каждый аккаунт —
+        # независимая блокировка драйвера и отдельная сессия БД). Это ускоряет
+        # запись при replication=high/medium: копии не ждут друг друга.
         written = 0
         last_error: BaseException | None = None
-        for account in candidates:
-            if written >= replicas:
-                break
-            try:
-                self._store_chunk_once(
-                    chunk, account, position, file_id, pool
-                )
-                written += 1
-            except BaseException as exc:  # noqa: BLE001
-                # Сломанный драйвер закрываем и выбрасываем из пула — при
-                # следующем get он будет создан заново.
-                pool.drop(account.id)
-                last_error = exc
-                log.warning(
-                    "Не удалось сохранить копию части position=%s в аккаунт id=%s: %s",
-                    position, account.id, exc,
-                )
+        with ThreadPoolExecutor(
+            max_workers=min(replicas, len(candidates)),
+            thread_name_prefix="vfs-replica",
+        ) as executor:
+            futures = {
+                executor.submit(
+                    self._store_chunk_once, chunk, account, position, file_id, pool
+                ): account
+                for account in candidates
+            }
+            for fut in as_completed(futures):
+                try:
+                    fut.result()
+                    written += 1
+                except BaseException as exc:  # noqa: BLE001
+                    # Сломанный драйвер закрываем и выбрасываем из пула — при
+                    # следующем get он будет создан заново.
+                    pool.drop(futures[fut].id)
+                    last_error = exc
+                    log.warning(
+                        "Не удалось сохранить копию части position=%s в аккаунт id=%s: %s",
+                        position, futures[fut].id, exc,
+                    )
         if written < replicas:
             raise StorageError(
                 f"Не удалось сохранить часть {position}: записано "

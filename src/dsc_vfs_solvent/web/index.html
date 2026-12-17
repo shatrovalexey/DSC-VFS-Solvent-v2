@@ -97,6 +97,12 @@
                 {{ uploading ? 'Загрузка…' : 'Загрузить' }}
               </button>
             </form>
+            <div v-if="uploading && uploadStatus" class="upload-progress" role="status">
+              {{ uploadStatus }}
+            </div>
+            <div v-if="uploadError" class="upload-progress upload-progress--error" role="alert">
+              {{ uploadError }}
+            </div>
             <div
               class="dropzone"
               :class="{ 'dropzone--active': dragActive }"

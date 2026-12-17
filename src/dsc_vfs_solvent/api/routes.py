@@ -76,6 +76,8 @@ def register(
     Пока e-mail не подтверждён (POST /api/auth/verify), вход невозможен.
     """
     check_auth_rate(limiter, f"register:{request.client.host if request.client else '?'}")
+    # Дополнительный лимит по e-mail: нельзя заваливать один адрес кодами.
+    check_auth_rate(limiter, f"register-mail:{payload.username.strip().lower()}")
     user_key: str | None = None
     if x_vfs_key:
         try:
@@ -99,12 +101,17 @@ def verify_email(
 ) -> AuthResponse:
     """Подтвердить e-mail кодом из письма и получить токен."""
     check_auth_rate(limiter, f"verify:{request.client.host if request.client else '?'}")
+    # Дополнительный лимит по e-mail: защита от перебора 6-значного кода.
+    mail_key = f"verify-mail:{payload.username.strip().lower()}"
+    check_auth_rate(limiter, mail_key)
     try:
         user = auth.verify_email(db, payload.username, payload.code)
         token = auth.generate_token()
         db.create_token(user.id, auth.hash_token(token))
     except auth.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Успешное подтверждение — сбрасываем лимит попыток для этого e-mail.
+    limiter.reset(mail_key)
     return AuthResponse(token=token, user=UserOut.model_validate(user))
 
 
@@ -132,6 +139,11 @@ def forgot_password(
 ) -> MessageResponse:
     """Восстановление пароля: сервер генерирует случайный пароль и шлёт на e-mail."""
     check_auth_rate(limiter, f"forgot:{request.client.host if request.client else '?'}")
+    # Дополнительный лимит по e-mail: один адрес нельзя заваливать сбросами.
+    check_auth_rate(
+        limiter,
+        f"forgot-mail:{payload.username.strip().lower()}",
+    )
     auth.reset_password(db, settings, payload.username)
     return MessageResponse(message="Если e-mail зарегистрирован, новый пароль отправлен")
 
