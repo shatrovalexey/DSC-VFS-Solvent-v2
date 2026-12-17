@@ -64,6 +64,91 @@ interface AdminUser {
   banned_until: string | null;
 }
 
+// -- Схема полей формы аккаунта по типу драйвера --------------------------
+
+interface AccountFieldDef {
+  key: string;
+  label: string;
+  type: "text" | "password" | "number";
+  placeholder: string;
+  required: boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  defaultValue?: string | number;
+  help?: string;
+}
+
+interface AccountDriverSpec {
+  label: string;
+  fields: AccountFieldDef[];
+}
+
+// Поля формы для каждого драйвера. Поле port — number с диапазоном 1..65535
+// и значением по умолчанию — стандартным портом протокола.
+const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
+  ftp: {
+    label: "FTP",
+    fields: [
+      { key: "host", label: "Хост", type: "text", placeholder: "ftp.example.com", required: true },
+      { key: "port", label: "Порт", type: "number", placeholder: "21", required: true, min: 1, max: 65535, defaultValue: 21 },
+      { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
+      { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
+      { key: "path", label: "Каталог", type: "text", placeholder: "/ (корень)", required: false },
+    ],
+  },
+  ftps: {
+    label: "FTPS",
+    fields: [
+      { key: "host", label: "Хост", type: "text", placeholder: "ftp.example.com", required: true },
+      { key: "port", label: "Порт", type: "number", placeholder: "21", required: true, min: 1, max: 65535, defaultValue: 21 },
+      { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
+      { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
+      { key: "path", label: "Каталог", type: "text", placeholder: "/ (корень)", required: false },
+    ],
+  },
+  sftp: {
+    label: "SFTP",
+    fields: [
+      { key: "host", label: "Хост", type: "text", placeholder: "sftp.example.com", required: true },
+      { key: "port", label: "Порт", type: "number", placeholder: "22", required: true, min: 1, max: 65535, defaultValue: 22 },
+      { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
+      { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
+      { key: "path", label: "Каталог", type: "text", placeholder: "/", required: false },
+    ],
+  },
+  imap: {
+    label: "IMAP",
+    fields: [
+      { key: "host", label: "Почтовый сервер", type: "text", placeholder: "imap.example.com", required: true },
+      { key: "port", label: "Порт", type: "number", placeholder: "993", required: true, min: 1, max: 65535, defaultValue: 993 },
+      { key: "login", label: "E-mail", type: "text", placeholder: "user@example.com", required: true },
+      { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
+      { key: "path", label: "Папка ящика", type: "text", placeholder: "INBOX", required: false, defaultValue: "INBOX" },
+    ],
+  },
+  webdav: {
+    label: "WebDAV",
+    fields: [
+      { key: "host", label: "Сервер", type: "text", placeholder: "https://dav.example.com", required: true },
+      { key: "port", label: "Порт", type: "number", placeholder: "443", required: true, min: 1, max: 65535, defaultValue: 443 },
+      { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
+      { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
+      { key: "path", label: "Каталог WebDAV", type: "text", placeholder: "dav/", required: false },
+    ],
+  },
+  s3: {
+    label: "S3",
+    fields: [
+      { key: "host", label: "Endpoint", type: "text", placeholder: "s3.eu-central-1.amazonaws.com", required: true },
+      { key: "port", label: "Порт", type: "number", placeholder: "443", required: true, min: 1, max: 65535, defaultValue: 443 },
+      { key: "login", label: "Access Key", type: "text", placeholder: "AKIA…", required: true },
+      { key: "password", label: "Secret Key", type: "password", placeholder: "••••••••••", required: true },
+      { key: "path", label: "Бакет", type: "text", placeholder: "bucket-name", required: true, help: "Имя S3-бакета (без слэшей)." },
+    ],
+  },
+};
+
 // -- Хранилище ключа пользователя ----------------------------------------
 // Ключ пользователя генерируется на клиенте и хранится ТОЛЬКО в localStorage.
 // На сервер передаётся зашифрованным открытым RSA-ключом (RSA-OAEP).
@@ -132,11 +217,10 @@ createApp(
         showDeleteAccount: false,
         deletePassword: "",
         accDriver: "ftp",
-        accHost: "",
-        accPort: "",
-        accLogin: "",
-        accPass: "",
-        accPath: "",
+        // Справочник драйверов и их полей (для шаблона).
+        accDrivers: ACCOUNT_DRIVERS as Record<string, AccountDriverSpec>,
+        // Значения полей формы аккаунта (ключ — из ACCOUNT_DRIVERS).
+        accFields: {} as Record<string, string | number>,
         // Уровень репликации для новых файлов
         fileReplication: "low",
         adminSearch: "",
@@ -165,6 +249,15 @@ createApp(
       },
       isAdmin(): boolean {
         return Boolean(this.currentUser && this.currentUser.is_admin);
+      },
+      accDriverSpec(): AccountDriverSpec | undefined {
+        return ACCOUNT_DRIVERS[this.accDriver];
+      },
+      accDriverFields(): AccountFieldDef[] {
+        return this.accDriverSpec ? this.accDriverSpec.fields : [];
+      },
+      accDriverLabel(): string {
+        return this.accDriverSpec ? this.accDriverSpec.label : this.accDriver;
       },
     },
 
@@ -568,27 +661,45 @@ createApp(
         }
       },
 
-      async addAccount(): Promise<void> {
-        const payload = {
-          driver: this.accDriver,
-          host: this.accHost,
-          port: parseInt(this.accPort || "0", 10),
-          login: this.accLogin,
-          password: this.accPass,
-          path: this.accPath,
-        };
-        if (!payload.host || !payload.login) {
-          this.toast("Укажите хост и логин", true);
-          return;
+      accInitFields(): void {
+        const next: Record<string, string | number> = {};
+        for (const f of this.accDriverFields) {
+          next[f.key] = f.defaultValue ?? (f.type === "number" ? 0 : "");
         }
+        this.accFields = next;
+      },
+
+      accountDriverChanged(): void {
+        this.accInitFields();
+      },
+
+      async addAccount(): Promise<void> {
+        const driver = this.accDriver;
+        const defs = ACCOUNT_DRIVERS[driver]?.fields || [];
+        // Обязательные поля: не пустые (для number — ненулевое число).
+        for (const f of defs) {
+          const value = this.accFields[f.key];
+          const empty =
+            f.required &&
+            (value === undefined || value === "" ||
+              (f.type === "number" && (value as number) <= 0));
+          if (empty) {
+            this.toast(`Укажите поле «${f.label}»`, true);
+            return;
+          }
+        }
+        const payload = {
+          driver,
+          host: String(this.accFields.host || ""),
+          port: parseInt(String(this.accFields.port || "0"), 10),
+          login: String(this.accFields.login || ""),
+          password: String(this.accFields.password || ""),
+          path: String(this.accFields.path || ""),
+        };
         try {
           await this.api("/accounts", { method: "POST", body: JSON.stringify(payload) });
           this.toast("Аккаунт добавлен");
-          this.accHost = "";
-          this.accPort = "";
-          this.accLogin = "";
-          this.accPass = "";
-          this.accPath = "";
+          this.accInitFields();
           await this.loadAccounts();
         } catch (e) {
           this.toast((e as Error).message, true);
@@ -683,6 +794,7 @@ createApp(
     },
 
     async mounted(): Promise<void> {
+      this.accInitFields();
       const storedUser = localStorage.getItem("user");
       if (this.token && storedUser) {
         try {

@@ -175,6 +175,12 @@ p {
   margin-inline-start: 4px;
 }
 
+/* Подсказка под полем формы аккаунта (например, «Имя S3-бакета»). */
+.field__help {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .input,
 .select {
   min-width: 0;

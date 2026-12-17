@@ -166,19 +166,31 @@
             <h2 id="accounts-title">Аккаунты хранилищ</h2>
           </div>
           <form class="form-row" @submit.prevent="addAccount">
-            <select v-model="accDriver" class="select" aria-label="Тип хранилища">
-              <option value="ftp">FTP</option>
-              <option value="ftps">FTPS</option>
-              <option value="sftp">SFTP</option>
-              <option value="imap">IMAP</option>
-              <option value="webdav">WebDAV</option>
-              <option value="s3">S3</option>
+            <select v-model="accDriver" class="select" aria-label="Тип хранилища" @change="accountDriverChanged">
+              <option v-for="(spec, key) in accDrivers" :key="key" :value="key">
+                {{ spec.label }}
+              </option>
             </select>
-            <input v-model.trim="accHost" class="input" placeholder="host" aria-label="Хост">
-            <input v-model="accPort" class="input input--port" placeholder="port" aria-label="Порт">
-            <input v-model.trim="accLogin" class="input" placeholder="login" aria-label="Логин">
-            <input v-model="accPass" type="password" class="input" placeholder="password" aria-label="Пароль">
-            <input v-model.trim="accPath" class="input" placeholder="path (опционально)" aria-label="Путь">
+            <!-- Динамические поля формы: набор зависит от выбранного драйвера -->
+            <template v-for="f in accDriverFields" :key="f.key">
+              <div class="field">
+                <label :for="'acc-' + f.key">{{ f.label }}{{ f.required ? ' *' : '' }}</label>
+                <input
+                  :id="'acc-' + f.key"
+                  v-model="accFields[f.key]"
+                  :type="f.type"
+                  class="input"
+                  :class="{ 'input--port': f.type === 'number' }"
+                  :placeholder="f.placeholder"
+                  :required="f.required"
+                  :min="f.min"
+                  :max="f.max"
+                  :step="f.step"
+                  :aria-label="f.label"
+                >
+                <span v-if="f.help" class="field__help">{{ f.help }}</span>
+              </div>
+            </template>
             <button type="submit" class="btn">Добавить</button>
           </form>
           <div v-if="accounts.length" class="table-wrap">
