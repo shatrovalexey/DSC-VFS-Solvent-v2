@@ -91,7 +91,7 @@
 
 ```
 alembic.ini                     # конфигурация Alembic (script_location=migrations)
-migrations/                     # миграции БД Alembic (env.py, versions/0001_initial.py)
+migrations/                     # миграции БД Alembic (env.py, versions/0001_initial.py, 0002_upload_tasks.py)
 pyproject.toml                  # метаданные, зависимости (без entry point CLI)
 README.md                       # документация
 LICENSE                         # Freeware
@@ -109,7 +109,7 @@ src/dsc_vfs_solvent/
     keyring.py                  # приём/кэш ключей пользователей (RSA, TTL)
     log.py                      # логирование
     mailer.py                   # отправка писем: коды подтверждения, восстановление пароля
-    models.py                   # ORM: User, AuthToken, VerificationCode, Account, FileItem, FileNode
+    models.py                   # ORM: User, AuthToken, VerificationCode, Account, FileItem, FileNode, UploadTask
     settings.py                 # AppSettings (JSON + env DSC_VFS_CONFIG)
     py.typed
     api/
@@ -144,7 +144,7 @@ package.json                    # dev-зависимости и npm-скрипт
   banned_at (дата установки бана, null если не забанен; автоматическое
   снятие — первый день следующего месяца), email_confirmed (подтверждение
   e-mail кодом), must_change_password (требуется смена при входе), created_at.
-  Связи: accounts, files, tokens (cascade delete).
+  Связи: accounts, files, tokens (cascade delete), upload_tasks.
 * **AuthToken**: id, user_id (FK users, CASCADE), token_hash (unique),
   created_at, expires_at. Связь: user.
 * **VerificationCode**: id, identifier (e-mail), code_hash (SHA-256 одноразового
@@ -159,6 +159,13 @@ package.json                    # dev-зависимости и npm-скрипт
   RESTRICT), remote_id, password (пароль части, шифруется серверным
   master-ключом), position. Связи: file_item,
   account.
+* **UploadTask**: id, user_id (FK users, CASCADE), name, replication
+  (low/medium/high), status (pending/running/done/failed), file_item_id
+  (FK file_items, SET NULL, может быть пустым), processed_chunks (прогресс),
+  error (текст ошибки до 1024 символов), created_at, updated_at. Фоновая
+  задача загрузки файла: создаётся при `POST /files` и обрабатывается в
+  фоне (вне HTTP-запроса), поэтому соединение не держится открытым на всё
+  время загрузки частей. Связь: owner.
 
 ## Хранилища и драйверы
 
@@ -175,15 +182,17 @@ package.json                    # dev-зависимости и npm-скрипт
 * Менеджер выбирает драйвер по `account.driver`.
 
 `StorageManager`:
-* `store_stream(source, name, user_id) -> file_id` — **потоковая** запись: файл
-  читается частями по chunk_size, каждая часть шифруется AES-256-CFB со
-  случайным паролем и распределяется по включённым аккаунтам. Обработка
-  **многопоточная** (ThreadPoolExecutor, до 16 потоков), в памяти не более
-  MAX_PENDING частей.
-  Порядок записи части: сначала сохранение во внешнее хранилище, затем создание
-  `FileNode` в БД; если запись в БД не удалась, только что записанная
-  remote-часть **компенсируется** (удаляется из хранилища), чтобы не оставалось
-  «сироты» без записи в БД.
+* `store_stream(source, name, user_id, size=None, replication="low",
+  progress_cb=None) -> file_id` — **потоковая** запись: файл читается частями
+  по chunk_size, каждая часть шифруется AES-256-CFB со случайным паролем и
+  распределяется по включённым аккаунтам. Обработка **многопоточная**
+  (ThreadPoolExecutor, до 16 потоков), в памяти не более MAX_PENDING частей.
+  Опциональный колбэк `progress_cb(done_chunks)` вызывается с числом уже
+  поданных частей (для отображения прогресса фоновой задачи загрузки).
+  Порядок записи части: сначала сохранение во внешнее хранилище, затем
+  создание FileNode в БД; если запись в БД не удалась, только что записанная
+  remote-часть **компенсируется** (удаляется из хранилища), чтобы не
+  оставалось «сироты» без записи в БД.
 * `fetch_parts_stream(file_id, user_id) -> Iterator[bytes]` — **потоковое**
   чтение: части скачиваются параллельно, расшифровываются и записываются в
   пронумерованные временные файлы; генератор отдаёт их строго по порядку
@@ -260,18 +269,41 @@ Swagger на `/docs`.
 | POST | `/api/accounts` | Добавить аккаунт |
 | PATCH | `/api/accounts/{id}` | Обновить аккаунт |
 | DELETE | `/api/accounts/{id}` | Удалить аккаунт; части переносятся (migrate_account) |
-| POST | `/api/files` | Загрузить файл (multipart) — потоково, без загрузки в RAM; query `replication=low/medium/high` |
+| POST | `/api/files` | Принять файл (multipart) — **фоново**: сразу возвращает `task_id` (UploadAccepted, status=pending), файл сохраняется во временный файл и обрабатывается в фоне; query `replication=low/medium/high` |
+| GET | `/api/files/tasks/{task_id}` | Статус фоновой задачи загрузки (UploadTaskOut): pending/running/done/failed, processed_chunks |
 | GET | `/api/files` | Список файлов |
 | GET | `/api/files/{id}` | Информация о файле |
 | GET | `/api/files/{id}/nodes` | Части файла |
 | GET | `/api/files/{id}/download` | Скачать файл (StreamingResponse) |
 | DELETE | `/api/files/{id}` | Удалить файл |
 
+Загрузка файла выполняется **асинхронно (фоновая задача)**:
+
+* `POST /api/files` (multipart, query `replication=`) создаёт запись
+  `UploadTask` (status=pending), сохраняет тело файла во временный файл
+  `data_dir/uploads/upload-{task_id}.tmp` (поблочно, без загрузки в RAM) и
+  сразу возвращает `UploadAccepted(task_id, status="pending")` — соединение
+  не держится открытым на всё время загрузки частей.
+* Фактическая обработка запускается в фоне через
+  `asyncio.get_running_loop().run_in_executor(None, _process_upload, task.id,
+  user_id, user_key, replication)`.
+* `_process_upload` строит `StorageManager` через
+  `build_storage_manager(settings, db, user_key)`, ставит задаче status=running,
+  вызывает `manager.store_stream(...)` с локальным колбэком прогресса
+  `_progress(done_chunks)` (обновляет `processed_chunks`), по успеху
+  ставит status=done + file_item_id, при исключении — status=failed и текст
+  ошибки (обрезанный до 1024 символов), в `finally` удаляет временный файл
+  (`unlink(missing_ok=True)`, OSError игнорируется).
+* Статус задачи читается через `GET /api/files/tasks/{task_id}` (UploadTaskOut).
+  Маршрут объявляется **до** `GET /api/files/{file_id}`, чтобы FastAPI не
+  перехватывал `tasks/{task_id}` как id файла.
+
 `AccountOut` дополнительно содержит `nodes_count` (количество частей в аккаунте).
 Pydantic-схемы: RegisterRequest (username, password >= 6), LoginRequest,
 UserOut, AuthResponse (token, token_type="bearer", user), MessageResponse (ok,
 message), AccountCreate, AccountUpdate, AccountOut, FileOut (включает replication),
-FileNodeOut.
+FileNodeOut, UploadAccepted (task_id, status="pending"), UploadTaskOut (task_id,
+status, name, replication, processed_chunks, file_item_id, error, created_at).
 
 ## Веб-интерфейс (web/index.html + src/app.ts + src/styles.css)
 

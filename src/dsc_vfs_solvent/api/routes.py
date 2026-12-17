@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Annotated
 
@@ -19,6 +20,9 @@ from dsc_vfs_solvent.api.deps import (
     CurrentUser,
     CurrentUserKey,
     SettingsDep,
+    _optional_user_key,
+    app_state,
+    build_storage_manager,
     get_db,
     get_storage_manager,
     get_user_key_store,
@@ -36,6 +40,8 @@ from dsc_vfs_solvent.api.schemas import (
     MessageResponse,
     RegisterRequest,
     ResetPasswordRequest,
+    UploadAccepted,
+    UploadTaskOut,
     UserOut,
     VerifyEmailRequest,
 )
@@ -368,30 +374,99 @@ REPLICATION_LEVELS = ("low", "medium", "high")
 
 # -- Файлы ----------------------------------------------------------------
 
-@router.post("/files", response_model=FileOut)
+
+@router.post("/files", response_model=UploadAccepted)
 async def upload_file(
     current_user: CurrentUser,
+    settings: SettingsDep,
     file: UploadFile = File(...),
-    manager: StorageManager = Depends(get_storage_manager),
-    db: Database = Depends(get_db),
+    user_key: Annotated[str | None, Depends(_optional_user_key)] = None,
     replication: str = Query(default="low", description="Уровень репликации: low/medium/high"),
-) -> FileItem:
-    # UploadFile буферизует на диск (SpooledTemporaryFile) — читаем потоково
-    # порциями, не загружая файл в память целиком.
+) -> UploadAccepted:
     if not file.filename:
         raise HTTPException(status_code=400, detail="Имя файла не указано")
     if replication not in REPLICATION_LEVELS:
         raise HTTPException(status_code=400, detail="Неверный уровень репликации")
-    file_id = manager.store_stream(
-        file.file,
-        name=file.filename,
-        user_id=current_user.id,
-        replication=replication,
+
+    db = app_state.db
+    if db is None:
+        raise HTTPException(status_code=500, detail="БД не инициализирована")
+    task = db.create_upload_task(user_id=current_user.id, name=file.filename, replication=replication)
+    try:
+        target_dir = settings.data_dir / "uploads"
+        await _save_upload_tmp(file, target_dir, task.id)
+    except Exception:
+        db.update_upload_task(task.id, current_user.id, status="failed", error="Не удалось сохранить временный файл")
+        raise HTTPException(status_code=500, detail="Не удалось сохранить файл")
+
+    asyncio.get_running_loop().run_in_executor(
+        None, _process_upload, task.id, current_user.id, user_key, replication,
     )
-    item = db.file_item(file_id, current_user.id)
-    if item is None:
-        raise HTTPException(status_code=500, detail="Файл не сохранён")
-    return item
+    return UploadAccepted(task_id=task.id, status="pending")
+
+async def _save_upload_tmp(upload: UploadFile, target_dir: Path, task_id: int) -> None:
+    target_dir.mkdir(parents=True, exist_ok=True)
+    dest = target_dir / f"upload-{task_id}.tmp"
+    with dest.open("wb") as out:
+        while True:
+            chunk = await upload.read(1024 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+
+
+def _tmp_path(settings: SettingsDep, task_id: int) -> Path:
+    return settings.data_dir / "uploads" / f"upload-{task_id}.tmp"
+
+
+def _process_upload(task_id: int, user_id: int, user_key: str | None, replication: str) -> None:
+    from dsc_vfs_solvent.settings import AppSettings
+
+    settings = AppSettings.load()
+    db = app_state.db
+    if db is None:
+        return
+    src = _tmp_path(settings, task_id)
+    manager = build_storage_manager(settings, db, user_key)
+    try:
+        db.update_upload_task(task_id, user_id, status="running")
+
+        def _progress(done_chunks: int) -> None:
+            db.update_upload_task(task_id, user_id, processed_chunks=done_chunks)
+
+        with src.open("rb") as f:
+            file_id = manager.store_stream(
+                f,
+                name=_task_name(db, task_id, user_id),
+                user_id=user_id,
+                replication=replication,
+                progress_cb=_progress,
+            )
+        db.update_upload_task(task_id, user_id, status="done", file_item_id=file_id)
+    except Exception as exc:
+        db.update_upload_task(task_id, user_id, status="failed", error=str(exc)[:1024])
+    finally:
+        try:
+            src.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _task_name(db, task_id: int, user_id: int) -> str:
+    task = db.upload_task(task_id, user_id)
+    return task.name if task else ""
+
+
+@router.get("/files/tasks/{task_id}", response_model=UploadTaskOut)
+def get_upload_task(
+    task_id: int,
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> UploadTaskOut:
+    task = db.upload_task(task_id, current_user.id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Задача не найдена")
+    return task
 
 
 @router.get("/files", response_model=list[FileOut])

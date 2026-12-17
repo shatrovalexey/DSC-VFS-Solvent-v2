@@ -26,6 +26,21 @@
 внедряется в `StorageManager` и кэш драйверов, поэтому менеджер не знает о
 пользовательском ключе (`user_key`).
 
+## Загрузка файлов (фоновая задача)
+
+Загрузка файла выполняется **асинхронно**, чтобы не держать HTTP-соединение
+открытым на всё время нарезки и раздачи частей:
+
+1. `POST /files` (multipart, query `replication=low|medium|high`) создаёт фоновую
+   задачу (`upload_tasks`, статус `pending`), сохраняет тело файла во временный
+   файл `data/uploads/upload-<task_id>.tmp` и **сразу возвращает `task_id`**.
+2. Фактическая обработка идёт в фоне: статус становится `running`, файл
+   нарезается и распределяется по аккаунтам (`StorageManager.store_stream`),
+   число обработанных частей сохраняется как `processed_chunks`.
+3. По завершении — статус `done` и `file_item_id`; при ошибке — статус `failed`
+   и текст ошибки. Временный файл удаляется в любом случае.
+4. Статус задачи можно опросить: `GET /files/tasks/{task_id}`.
+
 ## Уровень надёжности (репликация)
 
 Каждому файлу можно задать **уровень репликации** — сколько копий каждой
@@ -160,7 +175,9 @@ docker compose logs -f app
   `AppSettings.database_url()`; учитывается src-layout.
 * Начальная миграция `migrations/versions/0001_initial.py` создаёт все таблицы
   (`users`, `auth_tokens`, `verification_codes`, `accounts`, `file_items`
-  с колонкой `replication`, `file_nodes`) с индексами и внешними ключами.
+  с колонкой `replication`, `file_nodes`) с индексами и внешними ключами;
+  миграция `0002_upload_tasks.py` добавляет таблицу фоновых задач загрузки
+  (`upload_tasks`) со статусами pending/running/done/failed.
 
 Применение миграции к живой базе:
 
@@ -203,7 +220,8 @@ docker compose logs -f app
 | POST | `/api/accounts` | Добавить аккаунт |
 | PATCH | `/api/accounts/{id}` | Обновить аккаунт |
 | DELETE | `/api/accounts/{id}` | Удалить аккаунт (части файлов переносятся в другие аккаунты) |
-| POST | `/api/files?replication=low\|medium\|high` | Загрузить файл (multipart, потоково) |
+| POST | `/api/files?replication=low\|medium\|high` | Принять файл (multipart) — **фоново**, сразу возвращает task_id |
+| GET | `/api/files/tasks/{task_id}` | Статус фоновой задачи загрузки |
 | GET | `/api/files` | Список файлов (своих) |
 | GET | `/api/files/{id}` | Информация о файле |
 | GET | `/api/files/{id}/nodes` | Части файла |

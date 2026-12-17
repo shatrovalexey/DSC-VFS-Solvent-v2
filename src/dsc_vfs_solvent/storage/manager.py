@@ -320,6 +320,7 @@ class StorageManager:
         user_id: int,
         size: int | None = None,
         replication: str = "low",
+        progress_cb: Callable[[int], None] | None = None,
     ) -> int:
         """Сохранить поток байтов в децентрализованное хранилище.
 
@@ -380,6 +381,8 @@ class StorageManager:
                         )
                         pending[future] = position
                         position += 1
+                        if progress_cb is not None:
+                            progress_cb(position)
 
                         # Ограничиваем буфер: ждём завершения хотя бы одной части.
                         if len(pending) >= MAX_PENDING:

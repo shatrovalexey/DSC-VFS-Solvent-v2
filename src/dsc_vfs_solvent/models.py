@@ -81,6 +81,10 @@ class User(Base):
     tokens: Mapped[list["AuthToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    # Фоновые задачи загрузки файлов пользователя.
+    upload_tasks: Mapped[list["UploadTask"]] = relationship(
+        back_populates="owner"
+    )
 
 
 class AuthToken(Base):
@@ -240,3 +244,50 @@ class FileNode(Base):
     file_item: Mapped[FileItem] = relationship(back_populates="nodes")
     # Обратная ссылка на аккаунт, где хранится часть.
     account: Mapped[Account] = relationship(back_populates="nodes")
+
+
+class UploadTask(Base):
+    """Фоновая задача загрузки файла в децентрализованное хранилище.
+
+    Создаётся при `POST /files` и обрабатывается фоново (вне HTTP-запроса),
+    что позволяет не держать соединение открытым на время загрузки всех
+    частей. Статусы: pending → running → done | failed.
+    """
+
+    __tablename__ = "upload_tasks"
+
+    # Первичный ключ задачи (task_id).
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Владелец загрузки; при удалении пользователя задачи удаляются каскадно.
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Имя загружаемого файла.
+    name: Mapped[str] = mapped_column(String(4096), nullable=False)
+    # Уровень репликации загрузки (low/medium/high).
+    replication: Mapped[str] = mapped_column(
+        String(16), default="low", nullable=False
+    )
+    # Статус: pending / running / done / failed.
+    status: Mapped[str] = mapped_column(
+        String(16), default="pending", nullable=False, index=True
+    )
+    # Итоговый файл (заполняется при status=done).
+    file_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("file_items.id", ondelete="SET NULL"), nullable=True
+    )
+    # Число уже сохранённых частей (прогресс).
+    processed_chunks: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Текст ошибки при status=failed.
+    error: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    # Время создания и последнего обновления задачи.
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(),
+        nullable=False,
+    )
+
+    # Владелец загрузки.
+    owner: Mapped[User] = relationship(back_populates="upload_tasks")

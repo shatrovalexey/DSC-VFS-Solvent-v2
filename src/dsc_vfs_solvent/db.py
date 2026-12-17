@@ -23,6 +23,7 @@ from dsc_vfs_solvent.models import (
     Base,
     FileItem,
     FileNode,
+    UploadTask,
     User,
     VerificationCode,
 )
@@ -537,3 +538,57 @@ class Database:
                 .distinct()
             )
             return list(s.scalars(stmt))
+
+    def create_upload_task(
+        self, user_id: int, name: str, replication: str
+    ) -> UploadTask:
+        """Создать фоновую задачу загрузки файла (pending)."""
+        with self.session() as s:
+            task = UploadTask(
+                user_id=user_id,
+                name=name,
+                replication=replication,
+                status="pending",
+            )
+            s.add(task)
+            s.flush()
+            return task
+
+    def update_upload_task(
+        self,
+        task_id: int,
+        user_id: int,
+        *,
+        status: str | None = None,
+        processed_chunks: int | None = None,
+        file_item_id: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Обновить задачу загрузки пользователя."""
+        with self.session() as s:
+            task = s.scalar(
+                select(UploadTask).where(
+                    UploadTask.id == task_id,
+                    UploadTask.user_id == user_id,
+                )
+            )
+            if task is None:
+                return
+            if status is not None:
+                task.status = status
+            if processed_chunks is not None:
+                task.processed_chunks = processed_chunks
+            if file_item_id is not None:
+                task.file_item_id = file_item_id
+            if error is not None:
+                task.error = error
+
+    def upload_task(self, task_id: int, user_id: int) -> UploadTask | None:
+        """Задача загрузки пользователя (по task_id + владельцу)."""
+        with self.session() as s:
+            return s.scalar(
+                select(UploadTask).where(
+                    UploadTask.id == task_id,
+                    UploadTask.user_id == user_id,
+                )
+            )

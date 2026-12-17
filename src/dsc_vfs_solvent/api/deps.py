@@ -104,6 +104,18 @@ def get_storage_manager(
     db: Annotated[Database, Depends(get_db)],
     user_key: Annotated[str | None, Depends(_optional_user_key)] = None,
 ) -> StorageManager:
+    return build_storage_manager(settings, db, user_key)
+
+
+def build_storage_manager(
+    settings: AppSettings, db: Database, user_key: str | None
+) -> StorageManager:
+    """Построить StorageManager для пользователя без HTTP-контекста.
+
+    Используется и в DI (`get_storage_manager`), и в фоновых задачах,
+    где `user_key` захватывается в момент приёма запроса и пробрасывается
+    явно (в HTTP-контексте его нет).
+    """
     cache_key = (
         "user:" + hashlib.sha256(user_key.encode("utf-8")).hexdigest()
         if user_key

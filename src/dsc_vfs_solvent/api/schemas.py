@@ -116,3 +116,25 @@ class FileNodeOut(BaseModel):
     account_id: int
     remote_id: str
     position: int
+
+
+class UploadAccepted(BaseModel):
+    """Ответ на приём файла: задача принята, обработка идёт фоном."""
+
+    task_id: int
+    status: str = "pending"
+
+
+class UploadTaskOut(BaseModel):
+    """Состояние фоновой задачи загрузки."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    task_id: int
+    status: str
+    name: str
+    replication: str = "low"
+    processed_chunks: int = 0
+    file_item_id: int | None = None
+    error: str = ""
+    created_at: dt.datetime
