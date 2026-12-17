@@ -145,7 +145,7 @@ class VerificationCode(Base):
 
 
 class Account(Base):
-    """Учётная запись внешнего хранилища (FTP/IMAP/WebDAV), принадлежит пользователю."""
+    """Учётная запись внешнего хранилища (FTP/IMAP/WebDAV/S3), принадлежит пользователю."""
 
     __tablename__ = "accounts"
 
@@ -155,7 +155,7 @@ class Account(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    # Тип драйвера хранилища: ftp / ftps / sftp / imap / webdav.
+    # Тип драйвера хранилища: ftp / ftps / sftp / imap / webdav / s3.
     driver: Mapped[str] = mapped_column(String(16), nullable=False)
     # Человекочитаемое название аккаунта (отображается в интерфейсе).
     label: Mapped[str] = mapped_column(String(255), default="", nullable=False)
