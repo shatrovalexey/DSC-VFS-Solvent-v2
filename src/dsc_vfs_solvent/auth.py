@@ -85,7 +85,10 @@ def register(
     )
     code = generate_code()
     db.create_verification_code(
-        user.username, hash_token(code), purpose="verify_email"
+        user.username,
+        hash_token(code),
+        purpose="verify_email",
+        ttl=settings.code_ttl_seconds,
     )
     send_code(settings, user.username, code, "verify_email")
     return user
@@ -108,8 +111,17 @@ def verify_email(db: Database, username: str, code: str) -> User:
     return user
 
 
-def login(db: Database, username: str, password: str) -> tuple[User, str]:
-    """Проверить пароль и выпустить новый токен доступа."""
+def login(
+    db: Database,
+    username: str,
+    password: str,
+    token_ttl: int | None = None,
+) -> tuple[User, str]:
+    """Проверить пароль и выпустить новый токен доступа.
+
+    token_ttl (секунды) берётся из AppSettings.token_ttl_seconds; если не
+    задан — используется умолчание срока действия токена (DB-константа).
+    """
     user = db.get_user_by_username(username.strip().lower())
     if user is None or not crypto.verify_password(password, user.password_hash):
         raise AuthError("Неверный e-mail или пароль")
@@ -123,7 +135,7 @@ def login(db: Database, username: str, password: str) -> tuple[User, str]:
         else:
             raise AuthError("Пользователь забанен")
     token = generate_token()
-    db.create_token(user.id, hash_token(token))
+    db.create_token(user.id, hash_token(token), ttl=token_ttl)
     return user, token
 
 

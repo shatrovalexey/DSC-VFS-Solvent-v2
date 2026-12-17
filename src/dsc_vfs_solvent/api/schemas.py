@@ -138,3 +138,65 @@ class UploadTaskOut(BaseModel):
     file_item_id: int | None = None
     error: str = ""
     created_at: dt.datetime
+
+
+# -- Настройки администрирования ------------------------------------------
+
+# Поля, которые разрешено редактировать через UI. ИНФРАСТРУКТУРНЫЕ поля
+# (db_*, rsa_*, master_key, data_dir, api_host/port, config_file, log_level)
+# НЕ включены — их меняют только через JSON-файл.
+ADMIN_EDITABLE_FIELDS = frozenset({
+    "rate_limit_max",
+    "rate_limit_window",
+    "token_ttl_seconds",
+    "code_ttl_seconds",
+    "chunk_size",
+    "upload_workers",
+    "smtp_host",
+    "smtp_port",
+    "smtp_user",
+    "smtp_password",
+    "smtp_from",
+})
+
+
+class SettingsUpdate(BaseModel):
+    """Частичное обновление runtime-настроек (только редактируемые поля).
+
+    Все поля опциональны: применяются только переданные. Валидация значений
+    (диапазоны) наследуется от AppSettings через Field.
+    """
+
+    rate_limit_max: int | None = Field(default=None, ge=1, le=10_000)
+    rate_limit_window: int | None = Field(default=None, ge=1, le=86_400)
+    token_ttl_seconds: int | None = Field(default=None, ge=60, le=365 * 24 * 3600)
+    code_ttl_seconds: int | None = Field(default=None, ge=60, le=24 * 3600)
+    chunk_size: int | None = Field(default=None, ge=64 * 1024)
+    upload_workers: int | None = Field(default=None, ge=1, le=64)
+    smtp_host: str | None = Field(default=None, max_length=255)
+    smtp_port: int | None = Field(default=None, ge=1, le=65_535)
+    smtp_user: str | None = Field(default=None, max_length=255)
+    smtp_password: str | None = Field(default=None, max_length=255)
+    smtp_from: str | None = Field(default=None, max_length=255)
+
+    def model_dump_set(self) -> dict:
+        """Только те поля, что явно переданы (без None)."""
+        return {k: v for k, v in self.model_dump().items() if v is not None}
+
+
+class SectionOut(BaseModel):
+    """Один смысловой раздел настроек (для отображения в группе форм)."""
+
+    key: str
+    title: str
+    fields: list[dict]
+
+
+class SettingsOut(BaseModel):
+    """Текущие runtime-настройки, сгруппированные по смыслу.
+
+    Секреты (rsa_*, master_key, db_password, smtp_password) не возвращаются.
+    """
+
+    sections: list[SectionOut]
+    requires_restart: bool = False

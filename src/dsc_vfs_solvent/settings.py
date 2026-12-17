@@ -37,6 +37,11 @@ class AppSettings(BaseModel):
     # секунд — защита от brute-force и перебора кодов.
     rate_limit_max: int = Field(default=20, ge=1, le=10_000)
     rate_limit_window: int = Field(default=60, ge=1, le=86_400)
+    # Срок действия токена доступа (секунды). По умолчанию 30 суток.
+    token_ttl_seconds: int = Field(default=30 * 24 * 3600, ge=60, le=365 * 24 * 3600)
+    # Срок действия одноразового кода подтверждения e-mail / сброса пароля
+    # (секунды). По умолчанию 30 минут.
+    code_ttl_seconds: int = Field(default=30 * 60, ge=60, le=24 * 3600)
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # SMTP для отправки писем (код подтверждения e-mail, восстановление пароля).
@@ -121,6 +126,8 @@ class AppSettings(BaseModel):
             "UPLOAD_WORKERS": "upload_workers",
             "RATE_LIMIT_MAX": "rate_limit_max",
             "RATE_LIMIT_WINDOW": "rate_limit_window",
+            "TOKEN_TTL_SECONDS": "token_ttl_seconds",
+            "CODE_TTL_SECONDS": "code_ttl_seconds",
         }
         result: dict = {}
         for env_name, field in env_map.items():

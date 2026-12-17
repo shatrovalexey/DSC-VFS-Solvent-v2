@@ -323,14 +323,23 @@ class Database:
 
     # -- Токены -----------------------------------------------------------
 
-    def create_token(self, user_id: int, token_hash: str) -> AuthToken:
+    def create_token(self, user_id: int, token_hash: str, ttl: int | None = None) -> AuthToken:
+        """Создать токен доступа со сроком действия ttl секунд.
+
+        ttl передаётся из AppSettings (token_ttl_seconds); если не задан —
+        используется константа TOKEN_TTL (для обратной совместимости).
+        """
+        if ttl is None:
+            expires = dt.datetime.now(dt.timezone.utc) + TOKEN_TTL
+        else:
+            expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=ttl)
         with self.session() as s:
             token_id = self._insert(
                 s,
                 AuthToken(
                     user_id=user_id,
                     token_hash=token_hash,
-                    expires_at=dt.datetime.now(dt.timezone.utc) + TOKEN_TTL,
+                    expires_at=expires,
                 ),
             )
         result = self.get(AuthToken, token_id)
@@ -358,9 +367,18 @@ class Database:
     # -- Коды подтверждения ----------------------------------------------
 
     def create_verification_code(
-        self, identifier: str, code_hash: str, purpose: str = "verify_email"
+        self,
+        identifier: str,
+        code_hash: str,
+        purpose: str = "verify_email",
+        ttl: int | None = None,
     ) -> VerificationCode:
-        """Сохранить одноразовый код (подтверждение e-mail или сброс пароля)."""
+        """Сохранить одноразовый код (подтверждение e-mail или сброс пароля).
+
+        ttl в секундах берётся из AppSettings (code_ttl_seconds); если не
+        задан — используется умолчание 30 минут (для обратной совместимости).
+        """
+        minutes = dt.timedelta(minutes=30) if ttl is None else dt.timedelta(seconds=ttl)
         with self.session() as s:
             # Гасим старые коды для этого идентификатора и цели.
             s.execute(
@@ -375,7 +393,7 @@ class Database:
                     identifier=identifier,
                     code_hash=code_hash,
                     purpose=purpose,
-                    expires_at=dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=30),
+                    expires_at=dt.datetime.now(dt.timezone.utc) + minutes,
                 ),
             )
         result = self.get(VerificationCode, code_id)

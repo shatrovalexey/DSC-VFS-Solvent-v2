@@ -49,5 +49,11 @@ def guide() -> FileResponse:
     return FileResponse(_WEB_DIR / "guide.html")
 
 
+@app.get("/admin/settings", include_in_schema=False)
+def admin_settings_page() -> FileResponse:
+    """Страница настройки приложения для администратора (.html)."""
+    return FileResponse(_WEB_DIR / "admin_settings.html")
+
+
 if _WEB_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=_WEB_DIR), name="static")

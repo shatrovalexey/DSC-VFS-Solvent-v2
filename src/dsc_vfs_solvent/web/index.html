@@ -216,6 +216,7 @@
         <section v-if="isAdmin" class="panel" aria-labelledby="admin-title">
           <div class="panel__head">
             <h2 id="admin-title">Администрирование</h2>
+            <a href="/admin/settings" class="btn btn--secondary">Настройки приложения</a>
           </div>
           <form class="form-row" @submit.prevent="adminLoadUsers">
             <input v-model.trim="adminSearch" class="input" placeholder="Поиск по имени…" aria-label="Поиск пользователей">

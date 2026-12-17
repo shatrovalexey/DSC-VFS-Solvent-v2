@@ -59,8 +59,22 @@
   StorageManager.purge, затем запись пользователя и каскадные данные).
 * **Администратор**: первый зарегистрированный пользователь становится
   администратором. Только администратор может банить/разбанивать
-  пользователей (эндпоинты `/api/admin/users/...`) и просматривать список
-  пользователей с поиском по имени (`GET /api/admin/users?q=...`).
+  пользователей (эндпоинты `/api/admin/users/...`), просматривать список
+  пользователей с поиском по имени (`GET /api/admin/users?q=...`) и
+  редактировать runtime-настройки приложения:
+  * страница `/admin/settings` (отдельная HTML под `/static/dist/admin_settings.min.js`)
+    или REST `GET`/`PUT /api/admin/settings`;
+  * редактируются лимиты частоты запросов (`rate_limit_max`/`rate_limit_window`),
+    сроки действия токена (`token_ttl_seconds`) и кода (`code_ttl_seconds`),
+    размер чанка (`chunk_size`), число фоновых воркеров (`upload_workers`)
+    и SMTP-настройки (`smtp_host/port/user/password/from`);
+  * изменения валидируются через pydantic (`SettingsUpdate` в schemas.py),
+    накладываются на текущий `AppSettings` (без потери остальных полей файла)
+    и сохраняются в `config/settings.json` через `AppSettings.save()`;
+  * изменения вступают в силу **после перезапуска** сервера — на горячую
+    не применяются (никакого hot-reload лимитера/воркеров/кэша);
+  * инфраструктурные поля (db_*, rsa_*, master_key, data_dir, api_host/port,
+    config_file, log_level) через UI **не редактируются** — только через JSON.
   Администратор не может забанить другого администратора или самого себя.
   Забаненный пользователь не может войти и использовать токены. У бана
   фиксируется дата установки (`banned_at`); бан действует до конца месяца
@@ -132,10 +146,12 @@ src/dsc_vfs_solvent/
     web/
         index.html              # веб-интерфейс (HTML5, семантическая разметка)
         guide.html              # руководство пользователя (доступно по /guide)
+        admin_settings.html     # страница настройки приложения (доступна по /admin/settings)
         src/
             styles.css          # исходник CSS (токены, Grid/Flexbox, clamp(), media)
             app.ts              # исходник JS (Vue 3 + TypeScript, локальный vue)
-        dist/                   # генерируется esbuild: styles.min.css, app.min.js (+ maps)
+            admin_settings.ts   # админ-страница настроек (Vue 3 + TypeScript)
+        dist/                   # генерируется esbuild: *.min.js (+ maps), styles.min.css
 gulpfile.js                     # сборка assets (esbuild): TS→JS, CSS→CSS
 tsconfig.json                   # строгие настройки TypeScript
 package.json                    # dev-зависимости и npm-скрипты (build/watch/clean/typecheck)
@@ -271,6 +287,8 @@ package.json                    # dev-зависимости и npm-скрипт
 | GET | `/api/admin/users?q=` | Список пользователей с поиском по имени (админ) |
 | POST | `/api/admin/users/{id}/ban` | Забанить (админ) |
 | POST | `/api/admin/users/{id}/unban` | Разбанить (админ) |
+| GET | `/api/admin/settings` | Runtime-настройки, сгруппированные по разделам (админ) |
+| PUT | `/api/admin/settings` | Частичная правка runtime-настроек → settings.json (нужен перезапуск) |
 | GET | `/api/accounts` | Список аккаунтов (с nodes_count) |
 | POST | `/api/accounts` | Добавить аккаунт |
 | PATCH | `/api/accounts/{id}` | Обновить аккаунт |
@@ -356,9 +374,17 @@ status, name, replication, processed_chunks, file_item_id, error, created_at).
     недоступны (скачивание ZIP-архива аккаунта не предусмотрено).
   * Пустой аккаунт — простое подтверждение.
 * **Администрирование** (видно только администратору): секция со списком
-  пользователей, полем поиска по имени (`GET /api/admin/users?q=...`) и
-  кнопками «Забанить»/«Разбанить» (`POST /api/admin/users/{id}/ban|unban`).
+  пользователей, полем поиска по имени (`GET /api/admin/users?q=...`),
+  кнопками «Забанить»/«Разбанить» (`POST /api/admin/users/{id}/ban|unban`)
+  и ссылкой «Настройки приложения» на отдельную страницу `/admin/settings`
+  (Vue-приложение `admin_settings.ts` → `/static/dist/admin_settings.min.js`).
   Кнопка «Забанить» недоступна для других администраторов и самого себя.
+* **Страница настроек /admin/settings**: формы runtime-настроек, сгруппированные
+  по разделам («Ограничение частоты запросов», «Сроки действия», «Файлы и
+  воркеры», «Почта (SMTP)»). Сохранение раздела отправляет PUT
+  `/api/admin/settings` и показывает сообщение «потребуется перезапуск»;
+  поля `smtp_password` возвращаются как пустые, а пустой пароль при сохранении
+  означает «не менять».
 
 ## Конфигурация (settings.py)
 
@@ -369,6 +395,10 @@ DSN собирается методом database_url(). data_dir=data, chunk_siz
 upload_workers=4 (макс. число параллельных фоновых загрузок),
 rate_limit_max=20 / rate_limit_window=60 (лимит частоты запросов к
 auth-эндпоинтам, env RATE_LIMIT_MAX/RATE_LIMIT_WINDOW),
+token_ttl_seconds=2592000 (срок токена доступа, env TOKEN_TTL_SECONDS),
+code_ttl_seconds=1800 (срок кода подтверждения e-mail, env CODE_TTL_SECONDS),
+SMTP (`smtp_host/port/user/password/from`, env SMTP_*); пустой smtp_host —
+лог-режим,
 rsa_private_pem/rsa_public_pem (RSA-пара сервера для передачи ключей
 пользователей, генерируется при первом запуске), master_key (серверный ключ
 для шифрования ключей частей файлов FileNode.password, генерируется при первом
@@ -378,6 +408,19 @@ config_file=config/settings.json. Загрузка из JSON, если файл 
 (см. раздел «Хранилища и драйверы»); для новых пустых схем можно применить
 `Base.metadata.create_all`, но эволюция существующей схемы выполняется
 миграциями Alembic (`.venv/bin/alembic upgrade head` или `--sql` офлайн).
+
+## Админка настроек (routes.py, schemas.py)
+
+* `GET /api/admin/settings` (AdminUser) → `SettingsOut`: runtime-настройки,
+  сгруппированные по разделам (SectionOut). Секреты (rsa_*, master_key,
+  db_password) и smtp_password не возвращаются (поле smtp_password — пустое).
+* `PUT /api/admin/settings` (AdminUser) с телом `SettingsUpdate`: все поля
+  опциональны, валидируются pydantic; `model_dump_set()` отбрасывает None.
+  Применяются только переданные поля через `settings.model_copy(update=...)` —
+  остальные настройки файла не теряются — и сохраняются `AppSettings.save()`.
+  На горячую не применяется; `ADMIN_EDITABLE_FIELDS` ограничивает набор полей.
+* TTL-значения пробрасываются в `db.create_token(ttl=...)` и
+  `db.create_verification_code(ttl=...)` из `settings` (routes.py, auth.py).
 
 ## Криптография (crypto.py)
 

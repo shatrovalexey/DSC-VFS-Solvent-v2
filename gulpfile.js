@@ -46,13 +46,14 @@ function bootstrap() {
 // -- JS: esbuild (TypeScript + Vue → единый бандл app.min.js) ------------
 async function scripts() {
   await esbuild.build({
-    entryPoints: [`${SRC_DIR}/app.ts`],
+    entryPoints: [`${SRC_DIR}/app.ts`, `${SRC_DIR}/admin_settings.ts`],
     bundle: true,
     minify: true,
     sourcemap: true,
     target: ["es2020"],
     format: "iife",
-    outfile: `${DIST_DIR}/app.min.js`,
+    outdir: `${DIST_DIR}`,
+    entryNames: "[name].min",
   });
 }
 
@@ -65,6 +66,7 @@ async function clean() {
 function watch() {
   gulp.watch(`${SRC_DIR}/styles.css`, styles);
   gulp.watch(`${SRC_DIR}/app.ts`, scripts);
+  gulp.watch(`${SRC_DIR}/admin_settings.ts`, scripts);
 }
 
 const build = gulp.series(clean, gulp.parallel(styles, scripts, bootstrap));

@@ -31,6 +31,7 @@ from dsc_vfs_solvent.api.deps import (
     get_user_key_store,
 )
 from dsc_vfs_solvent.api.schemas import (
+    ADMIN_EDITABLE_FIELDS,
     AccountCreate,
     AccountOut,
     AccountUpdate,
@@ -43,6 +44,9 @@ from dsc_vfs_solvent.api.schemas import (
     MessageResponse,
     RegisterRequest,
     ResetPasswordRequest,
+    SectionOut,
+    SettingsOut,
+    SettingsUpdate,
     UploadAccepted,
     UploadTaskOut,
     UserOut,
@@ -98,6 +102,7 @@ def verify_email(
     payload: VerifyEmailRequest,
     limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
+    settings: SettingsDep,
 ) -> AuthResponse:
     """Подтвердить e-mail кодом из письма и получить токен."""
     check_auth_rate(limiter, f"verify:{request.client.host if request.client else '?'}")
@@ -107,7 +112,7 @@ def verify_email(
     try:
         user = auth.verify_email(db, payload.username, payload.code)
         token = auth.generate_token()
-        db.create_token(user.id, auth.hash_token(token))
+        db.create_token(user.id, auth.hash_token(token), ttl=settings.token_ttl_seconds)
     except auth.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     # Успешное подтверждение — сбрасываем лимит попыток для этого e-mail.
@@ -182,10 +187,13 @@ def login(
     payload: LoginRequest,
     limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
+    settings: SettingsDep,
 ) -> AuthResponse:
     check_auth_rate(limiter, f"login:{request.client.host if request.client else '?'}")
     try:
-        user, token = auth.login(db, payload.username, payload.password)
+        user, token = auth.login(
+            db, payload.username, payload.password, token_ttl=settings.token_ttl_seconds
+        )
     except auth.AuthError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     return AuthResponse(token=token, user=UserOut.model_validate(user))
@@ -293,6 +301,155 @@ def admin_unban_user(
     if user is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
     return MessageResponse(message=f"Пользователь {user.username} разбанен")
+
+
+# -- Настройки приложения (runtime, через UI) -------------------------------
+
+# Описания редактируемых полей по разделам. Каждый пункт содержит ключ поля
+# AppSettings, подпись и краткое описание для подсказки.
+_RATE_LIMIT_FIELDS = [
+    {
+        "key": "rate_limit_max",
+        "label": "Макс. событий",
+        "hint": "Максимум попыток входа/кодов за окно (защита от перебора)",
+    },
+    {
+        "key": "rate_limit_window",
+        "label": "Окно (секунды)",
+        "hint": "Длина окна для подсчёта частоты запросов",
+    },
+]
+_TTL_FIELDS = [
+    {
+        "key": "token_ttl_seconds",
+        "label": "Срок токена (секунды)",
+        "hint": "Время жизни токена доступа (по умолчанию 30 суток)",
+    },
+    {
+        "key": "code_ttl_seconds",
+        "label": "Срок кода (секунды)",
+        "hint": "Время действия кода подтверждения e-mail (по умолчанию 30 минут)",
+    },
+]
+_FILES_FIELDS = [
+    {
+        "key": "chunk_size",
+        "label": "Размер чанка (байт)",
+        "hint": "Размер части файла (мин. 64 КБ)",
+    },
+    {
+        "key": "upload_workers",
+        "label": "Фоновых воркеров",
+        "hint": "Число параллельных загрузок файлов",
+    },
+]
+_SMTP_FIELDS = [
+    {
+        "key": "smtp_host",
+        "label": "SMTP-хост",
+        "hint": "Пусто — письма пишутся в лог (режим разработки)",
+    },
+    {
+        "key": "smtp_port",
+        "label": "SMTP-порт",
+        "hint": "465 — SSL, иначе STARTTLS",
+    },
+    {
+        "key": "smtp_user",
+        "label": "SMTP-пользователь",
+        "hint": "Логин для аутентификации на сервере",
+    },
+    {
+        "key": "smtp_password",
+        "label": "SMTP-пароль",
+        "hint": "Оставьте пустым, чтобы не менять при сохранении",
+    },
+    {
+        "key": "smtp_from",
+        "label": "Отправитель (From)",
+        "hint": "Адрес, от которого отправляются письма",
+    },
+]
+
+# Сопоставление «ключ поля AppSettings → параметр настройки» для вывода.
+def _settings_field_meta() -> list[dict]:
+    """Список всех редактируемых полей: ключ + метаданные формы."""
+    meta: list[dict] = []
+    for section in (
+        _RATE_LIMIT_FIELDS,
+        _TTL_FIELDS,
+        _FILES_FIELDS,
+        _SMTP_FIELDS,
+    ):
+        meta.extend(section)
+    return meta
+
+
+def _settings_sections(settings) -> list[SectionOut]:
+    """Разбить текущие runtime-настройки на смысловые разделы."""
+    by_key = {f["key"]: f for f in _settings_field_meta()}
+    sections = []
+    for key, title, keys in (
+        ("rate_limits", "Ограничение частоты запросов",
+         ("rate_limit_max", "rate_limit_window")),
+        ("ttl", "Сроки действия",
+         ("token_ttl_seconds", "code_ttl_seconds")),
+        ("files_workers", "Файлы и воркеры",
+         ("chunk_size", "upload_workers")),
+        ("smtp", "Почта (SMTP)",
+         ("smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from")),
+    ):
+        fields = []
+        for k in keys:
+            meta = by_key[k]
+            value = getattr(settings, k)
+            # Пароль не возвращаем клиенту — только признак «задан» и пустое поле.
+            out_value = "" if k == "smtp_password" else value
+            fields.append({**meta, "value": out_value})
+        sections.append(SectionOut(key=key, title=title, fields=fields))
+    return sections
+
+
+@router.get("/admin/settings", response_model=SettingsOut)
+def admin_get_settings(
+    _admin: AdminUser,
+    settings: SettingsDep,
+) -> SettingsOut:
+    """Текущие runtime-настройки приложения (только администратор).
+
+    Возвращает только редактируемые поля, сгруппированные по разделам.
+    Секреты (RSA-ключи, master_key, пароль БД) не возвращаются.
+    """
+    return SettingsOut(sections=_settings_sections(settings))
+
+
+@router.put("/admin/settings", response_model=MessageResponse)
+def admin_update_settings(
+    _admin: AdminUser,
+    payload: SettingsUpdate,
+    settings: SettingsDep,
+) -> MessageResponse:
+    """Принять частичную правку runtime-настроек.
+
+    Валидирует через pydantic (SettingsUpdate), накладывает полученные поля
+    на текущий AppSettings и сохраняет в settings.json (AppSettings.save()).
+    НЕ применяется на горячую — изменения вступят в силу после перезапуска
+    сервера (без hot-reload лимитера/воркеров/кэша).
+    """
+    values = payload.model_dump_set()
+    if not values:
+        raise HTTPException(status_code=400, detail="Нет полей для обновления")
+    unknown = set(values) - set(ADMIN_EDITABLE_FIELDS)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Поле не редактируется через UI: {', '.join(sorted(unknown))}",
+        )
+    # Читаем текущий AppSettings заново, чтобы не потерять существующие
+    # настройки файла, и накладываем только переданные поля.
+    updated = settings.model_copy(update=values)
+    updated.save()
+    return MessageResponse(message="Настройки сохранены — потребуется перезапуск сервера")
 
 
 # -- Учётные записи хранилищ ----------------------------------------------
