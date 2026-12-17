@@ -10,11 +10,12 @@ import asyncio
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from dsc_vfs_solvent import auth, crypto
+from dsc_vfs_solvent import ratelimit
 from dsc_vfs_solvent.api.deps import (
     AdminUser,
     CurrentUser,
@@ -23,6 +24,8 @@ from dsc_vfs_solvent.api.deps import (
     _optional_user_key,
     app_state,
     build_storage_manager,
+    check_auth_rate,
+    get_auth_limiter,
     get_db,
     get_storage_manager,
     get_user_key_store,
@@ -60,7 +63,9 @@ _bearer = HTTPBearer(auto_error=False)
 
 @router.post("/auth/register", response_model=AuthResponse)
 def register(
+    request: Request,
     payload: RegisterRequest,
+    limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
     store: Annotated[UserKeyStore, Depends(get_user_key_store)],
@@ -70,6 +75,7 @@ def register(
 
     Пока e-mail не подтверждён (POST /api/auth/verify), вход невозможен.
     """
+    check_auth_rate(limiter, f"register:{request.client.host if request.client else '?'}")
     user_key: str | None = None
     if x_vfs_key:
         try:
@@ -86,10 +92,13 @@ def register(
 
 @router.post("/auth/verify", response_model=AuthResponse)
 def verify_email(
+    request: Request,
     payload: VerifyEmailRequest,
+    limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
 ) -> AuthResponse:
     """Подтвердить e-mail кодом из письма и получить токен."""
+    check_auth_rate(limiter, f"verify:{request.client.host if request.client else '?'}")
     try:
         user = auth.verify_email(db, payload.username, payload.code)
         token = auth.generate_token()
@@ -115,11 +124,14 @@ def change_password(
 
 @router.post("/auth/forgot-password", response_model=MessageResponse)
 def forgot_password(
+    request: Request,
     payload: ResetPasswordRequest,
+    limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
 ) -> MessageResponse:
     """Восстановление пароля: сервер генерирует случайный пароль и шлёт на e-mail."""
+    check_auth_rate(limiter, f"forgot:{request.client.host if request.client else '?'}")
     auth.reset_password(db, settings, payload.username)
     return MessageResponse(message="Если e-mail зарегистрирован, новый пароль отправлен")
 
@@ -154,9 +166,12 @@ def delete_my_account(
 
 @router.post("/auth/login", response_model=AuthResponse)
 def login(
+    request: Request,
     payload: LoginRequest,
+    limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
 ) -> AuthResponse:
+    check_auth_rate(limiter, f"login:{request.client.host if request.client else '?'}")
     try:
         user, token = auth.login(db, payload.username, payload.password)
     except auth.AuthError as exc:
@@ -400,7 +415,14 @@ async def upload_file(
         raise HTTPException(status_code=500, detail="Не удалось сохранить файл")
 
     asyncio.get_running_loop().run_in_executor(
-        None, _process_upload, task.id, current_user.id, user_key, replication,
+        # Ограниченный пул фоновых загрузок, чтобы не исчерпать соединения
+        # к БД/хранилищам большим числом параллельных воркеров.
+        app_state.upload_executor,
+        _process_upload,
+        task.id,
+        current_user.id,
+        user_key,
+        replication,
     )
     return UploadAccepted(task_id=task.id, status="pending")
 
@@ -517,7 +539,6 @@ def download_file(
     if not nodes:
         raise HTTPException(status_code=400, detail="У файла нет частей")
 
-    total_chunks = len(nodes)
     filename = Path(item.name).name
 
     def iterfile():

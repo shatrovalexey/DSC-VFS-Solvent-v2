@@ -110,6 +110,7 @@ src/dsc_vfs_solvent/
     log.py                      # логирование
     mailer.py                   # отправка писем: коды подтверждения, восстановление пароля
     models.py                   # ORM: User, AuthToken, VerificationCode, Account, FileItem, FileNode, UploadTask
+    ratelimit.py                # in-memory rate limiting для эндпоинтов аутентификации
     settings.py                 # AppSettings (JSON + env DSC_VFS_CONFIG)
     py.typed
     api/
@@ -198,6 +199,8 @@ package.json                    # dev-зависимости и npm-скрипт
   пронумерованные временные файлы; генератор отдаёт их строго по порядку
   (координация через потокобезопасную очередь `ready`, без опроса диска).
   Если на позицию приходится несколько реплик — скачивается первая успешная.
+  По мере отдачи накапливается SHA-256 и сверяется с `FileItem.checksum`
+  (если задана) — при расхождении выбрасывается StorageError (повреждение).
   **Чтение FileItem и FileNode выполняется в одной транзакции СУБД**
   (`db.get_file_with_nodes(file_id, user_id)`), чтобы гарантировать
   согласованность данных при получении файла.
@@ -285,8 +288,15 @@ Swagger на `/docs`.
   сразу возвращает `UploadAccepted(task_id, status="pending")` — соединение
   не держится открытым на всё время загрузки частей.
 * Фактическая обработка запускается в фоне через
-  `asyncio.get_running_loop().run_in_executor(None, _process_upload, task.id,
-  user_id, user_key, replication)`.
+  `asyncio.get_running_loop().run_in_executor(app_state.upload_executor,
+  _process_upload, task.id, user_id, user_key, replication)`. Пул потоков
+  фоновых загрузок ограничен `AppSettings.upload_workers` (по умолчанию 4),
+  чтобы параллельные загрузки не исчерпали пул соединений к БД и хранилищам.
+  Executor создаётся один раз в `api/deps.bootstrap`.
+* Rate-лимит: эндпоинты аутентификации (`login`, `register`, `verify`,
+  `forgot-password`) ограничены по числу запросов с одного IP — не более
+  `AUTH_RATE_LIMIT` (20) за `AUTH_RATE_WINDOW` (60 секунд) через in-memory
+  `ratelimit.RateLimiter`; при превышении — HTTP 429.
 * `_process_upload` строит `StorageManager` через
   `build_storage_manager(settings, db, user_key)`, ставит задаче status=running,
   вызывает `manager.store_stream(...)` с локальным колбэком прогресса
@@ -342,6 +352,7 @@ AppSettings (pydantic): подключение к PostgreSQL отдельным�
 db_host=127.0.0.1, db_port=5432, db_user=postgres, db_password, db_name;
 DSN собирается методом database_url(). data_dir=data, chunk_size=1 МБ
 (мин. 64 КБ), api_host=127.0.0.1, api_port=8000,
+upload_workers=4 (макс. число параллельных фоновых загрузок),
 rsa_private_pem/rsa_public_pem (RSA-пара сервера для передачи ключей
 пользователей, генерируется при первом запуске), master_key (серверный ключ
 для шифрования ключей частей файлов FileNode.password, генерируется при первом

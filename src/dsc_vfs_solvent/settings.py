@@ -28,6 +28,10 @@ class AppSettings(BaseModel):
     db_name: str = "dsc_vfs_solvent"
     data_dir: Path = Path("data")
     chunk_size: int = Field(default=1024 * 1024, ge=64 * 1024)
+    # Максимальное число одновременно обрабатываемых фоновых загрузок файлов.
+    # Ограничивает число потоков воркеров и пиковое потребление соединений
+    # к хранилищам и БД при параллельных upload-задачах.
+    upload_workers: int = Field(default=4, ge=1, le=64)
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # SMTP для отправки писем (код подтверждения e-mail, восстановление пароля).
@@ -109,6 +113,7 @@ class AppSettings(BaseModel):
             "SMTP_PASSWORD": "smtp_password",
             "SMTP_FROM": "smtp_from",
             "LOG_LEVEL": "log_level",
+            "UPLOAD_WORKERS": "upload_workers",
         }
         result: dict = {}
         for env_name, field in env_map.items():

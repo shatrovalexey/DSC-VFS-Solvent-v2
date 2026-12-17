@@ -566,7 +566,10 @@ class StorageManager:
         3. Генератор получает результат позиции из очереди `ready`
            (событийно, без опроса диска) строго по порядку, отдаёт
            содержимое файла (как в STDOUT) и удаляет файл.
-        4. При первой же ошибке любой из задач генератор немедленно
+        4. По мере отдачи частей накапливается SHA-256; после отдачи всех
+           частей он сверяется с `FileItem.checksum` (если задана) — при
+           расхождении выбрасывается StorageError (повреждённые данные).
+        5. При первой же ошибке любой из задач генератор немедленно
            останавливается и выбрасывает StorageError; временная папка
            удаляется целиком.
 
@@ -615,6 +618,8 @@ class StorageManager:
                 }
                 # Дожидаемся позиций строго по порядку; потом успевающие
                 # позже файлы уже лежат готовыми в очереди или на диске.
+                # Параллельно накапливаем SHA-256 для проверки контрольной суммы.
+                hasher = hashlib.sha256()
                 for _ in range(total_positions):
                     position, result = ready.get()
                     if isinstance(result, BaseException):
@@ -622,8 +627,18 @@ class StorageManager:
                             f"Ошибка при скачивании файла: {result}"
                         ) from result
                     with result.open("rb") as pf:
-                        yield pf.read()
+                        data = pf.read()
+                        hasher.update(data)
+                        yield data
                     result.unlink(missing_ok=True)
+                # Проверка контрольной суммы восстановленного файла (SHA-256).
+                # Если она задана и не совпадает — данные повреждены.
+                actual = hasher.hexdigest()
+                if item.checksum and actual != item.checksum:
+                    raise StorageError(
+                        f"Контрольная сумма файла не совпадает "
+                        f"(ожидалось {item.checksum}, получено {actual})"
+                    )
                 # Проверяем ошибки оставшихся задач (если были сверх очереди).
                 for fut in as_completed(list(futures)):
                     exc = fut.exception()

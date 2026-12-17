@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from dsc_vfs_solvent import auth, crypto
+from dsc_vfs_solvent import auth, crypto, ratelimit
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
 from dsc_vfs_solvent.models import Account, User
@@ -25,6 +26,12 @@ from dsc_vfs_solvent.storage.base import StorageError
 from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
 
 _bearer = HTTPBearer(auto_error=False)
+
+# Ограничение частоты запросов на эндпоинты аутентификации:
+# не более AUTH_RATE_LIMIT запросов с одного ключа (IP) за AUTH_RATE_WINDOW
+# секунд — защита от brute-force и перебора кодов.
+AUTH_RATE_LIMIT = 20
+AUTH_RATE_WINDOW = 60
 
 
 def get_app_settings() -> AppSettings:
@@ -215,9 +222,34 @@ class _AppState:
         self.db: Database | None = None
         # Кэш драйверов хранилищ, раздельный по пользователю (по хэшу user_key).
         self.driver_caches: dict[str, DriverCache] = {}
+        # Ограниченный пул потоков для фоновых задач загрузки файлов.
+        # Ограничивает число параллельных воркеров (см. upload_workers),
+        # чтобы не исчерпать пул соединений к БД и хранилищам.
+        self.upload_executor: ThreadPoolExecutor | None = None
+        # Ограничитель частоты запросов к эндпоинтам аутентификации.
+        self.auth_limiter: ratelimit.RateLimiter | None = None
 
 
 app_state = _AppState()
+
+
+def get_auth_limiter() -> ratelimit.RateLimiter:
+    """Вернуть общий ограничитель частоты запросов аутентификации."""
+    if app_state.auth_limiter is None:
+        app_state.auth_limiter = ratelimit.RateLimiter(
+            limit=AUTH_RATE_LIMIT, window=AUTH_RATE_WINDOW
+        )
+    return app_state.auth_limiter
+
+
+def check_auth_rate(limiter: ratelimit.RateLimiter, key: str) -> None:
+    """Проверить лимит частоты для ключа и бросить 429 при исчерпании."""
+    if not limiter.allow(key):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Слишком много запросов. Повторите позже "
+            f"(не более {limiter.limit} за {limiter.window} с)",
+        )
 
 
 def bootstrap(settings: AppSettings) -> None:
@@ -228,3 +260,10 @@ def bootstrap(settings: AppSettings) -> None:
     app_state.settings = settings
     app_state.db = Database(settings.database_url())
     app_state.db.create_all()
+    # Пул фоновых загрузок создаётся один раз на время жизни приложения.
+    app_state.upload_executor = ThreadPoolExecutor(
+        max_workers=settings.upload_workers, thread_name_prefix="vfs-upload"
+    )
+    app_state.auth_limiter = ratelimit.RateLimiter(
+        limit=AUTH_RATE_LIMIT, window=AUTH_RATE_WINDOW
+    )
