@@ -46,7 +46,10 @@
         <div class="panel__head"><h2>{{ section.title }}</h2></div>
         <form class="form-col" @submit.prevent="saveSection(si)">
           <div v-for="field in section.fields" :key="field.key" class="field">
-            <label :for="'f-' + si + '-' + field.key">{{ field.label }}</label>
+            <label :for="'f-' + si + '-' + field.key">
+              {{ field.label }}
+              <code class="field__key" style="font-weight:400">{{ field.key }}</code>
+            </label>
             <input
               :id="'f-' + si + '-' + field.key"
               v-model="formValues[section.key + '.' + field.key]"

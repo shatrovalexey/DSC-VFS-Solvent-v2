@@ -163,6 +163,18 @@ p {
   font-size: var(--text-sm);
 }
 
+/* Имя константы (например rate_limit_max) рядом с человеческой подписью поля */
+.field__key {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+  background: rgb(148 163 184 / 0.12);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 5px;
+  margin-inline-start: 4px;
+}
+
 .input,
 .select {
   min-width: 0;
