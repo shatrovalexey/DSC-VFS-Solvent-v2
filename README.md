@@ -379,9 +379,8 @@ Freeware — бесплатное использование только в л�
   с кодом: добавлены `GET/PUT /api/admin/settings` и `GET /api/files/tasks/{id}`
   со схемами настроек и фоновой загрузки; версия `info.version` = 2.3.0.
 
-## Предыдущая версия
-
-<a href="https://github.com/shatrovalexey/DSC-VFS-Solvent">DSC VFS Solvent v1.3.1 (2015)</a>
+### v1.3.1 (2015)
+* Предыдущая версия проекта: [DSC VFS Solvent v1.3.1 (2015)](https://github.com/shatrovalexey/DSC-VFS-Solvent).
 
 ## Автор
 
