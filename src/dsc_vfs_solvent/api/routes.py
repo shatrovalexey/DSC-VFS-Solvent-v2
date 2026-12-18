@@ -14,6 +14,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 
 from dsc_vfs_solvent import auth, crypto
 from dsc_vfs_solvent import ratelimit
@@ -50,6 +51,10 @@ from dsc_vfs_solvent.api.schemas import (
     FileOut,
     LoginRequest,
     MessageResponse,
+    FolderCreate,
+    FolderMove,
+    FolderOut,
+    FolderRename,
     PublicKeyResponse,
     RegisterRequest,
     ResetPasswordRequest,
@@ -63,7 +68,7 @@ from dsc_vfs_solvent.api.schemas import (
 )
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
-from dsc_vfs_solvent.models import Account, FileItem, User
+from dsc_vfs_solvent.models import Account, FileItem, Folder, User
 from dsc_vfs_solvent.storage.base import StorageError, StorageDriver
 from dsc_vfs_solvent.storage.factory import ALL_DRIVERS, build_driver
 from dsc_vfs_solvent.storage.manager import StorageManager
@@ -895,6 +900,9 @@ def _process_upload(
                 folder=folder,
                 progress_cb=_progress,
             )
+        # Привязываем созданный файл к дереву папок (folder_id), если папка
+        # указана: создаём недостающие узлы и синхронизируем строковый путь.
+        db.set_file_folder_by_path(user_id, file_id, folder)
         db.update_upload_task(task_id, user_id, status="done", file_item_id=file_id)
         _emit("done", file_item_id=file_id)
     except Exception as exc:
@@ -1008,6 +1016,113 @@ def list_folders(
 ) -> list[str]:
     """Список папок пользователя (для структуры/фильтра)."""
     return db.list_folders(current_user.id)
+
+
+@router.get("/files/folders/tree", response_model=list[FolderOut])
+def list_folder_tree(
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> list[FolderOut]:
+    """Дерево папок пользователя (папки с путями)."""
+    with db.session() as s:
+        folders = s.scalars(
+            select(Folder).where(Folder.user_id == current_user.id)
+        ).all()
+    out = []
+    for f in folders:
+        path = db.folder_path(f.id, current_user.id)
+        out.append(FolderOut(
+            id=f.id,
+            parent_id=f.parent_id,
+            name=f.name,
+            path=path,
+            created_at=f.created_at,
+        ))
+    return out
+
+
+@router.post("/files/folders", response_model=FolderOut, status_code=201)
+def create_folder(
+    payload: FolderCreate,
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> FolderOut:
+    """Создать папку (в корне или внутри parent_id)."""
+    if payload.parent_id is not None:
+        parent = db.folder(payload.parent_id, current_user.id)
+        if parent is None:
+            raise HTTPException(status_code=404, detail="Родительская папка не найдена")
+    try:
+        folder = db.create_folder(
+            current_user.id, payload.name, parent_id=payload.parent_id
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return FolderOut(
+        id=folder.id,
+        parent_id=folder.parent_id,
+        name=folder.name,
+        path=db.folder_path(folder.id, current_user.id),
+        created_at=folder.created_at,
+    )
+
+
+@router.patch("/files/folders/{folder_id}", response_model=FolderOut)
+def rename_folder(
+    folder_id: int,
+    payload: FolderRename,
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> FolderOut:
+    """Переименовать папку (обновляет пути вложенных файлов)."""
+    try:
+        folder = db.rename_folder(folder_id, current_user.id, payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if folder is None:
+        raise HTTPException(status_code=404, detail="Папка не найдена")
+    return FolderOut(
+        id=folder.id,
+        parent_id=folder.parent_id,
+        name=folder.name,
+        path=db.folder_path(folder.id, current_user.id),
+        created_at=folder.created_at,
+    )
+
+
+@router.post("/files/folders/{folder_id}/move", response_model=FolderOut)
+def move_folder(
+    folder_id: int,
+    payload: FolderMove,
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> FolderOut:
+    """Переместить папку в другого родителя (None — корень)."""
+    try:
+        folder = db.move_folder(folder_id, current_user.id, payload.parent_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if folder is None:
+        raise HTTPException(status_code=404, detail="Папка не найдена")
+    return FolderOut(
+        id=folder.id,
+        parent_id=folder.parent_id,
+        name=folder.name,
+        path=db.folder_path(folder.id, current_user.id),
+        created_at=folder.created_at,
+    )
+
+
+@router.delete("/files/folders/{folder_id}", response_model=MessageResponse)
+def delete_folder(
+    folder_id: int,
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> MessageResponse:
+    """Удалить папку с поддеревом; файлы переносятся в корень."""
+    if not db.delete_folder(folder_id, current_user.id):
+        raise HTTPException(status_code=404, detail="Папка не найдена")
+    return MessageResponse(message="Папка удалена")
 
 
 @router.post("/files/bulk-delete", response_model=BulkResult)

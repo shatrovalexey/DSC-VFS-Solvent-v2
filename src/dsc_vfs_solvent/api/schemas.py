@@ -112,7 +112,39 @@ class FileOut(BaseModel):
     checksum: str
     replication: str = "low"
     folder: str = ""
+    folder_id: int | None = None
     created_at: dt.datetime
+
+
+class FolderOut(BaseModel):
+    """Папка в дереве пользователя."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    parent_id: int | None
+    name: str
+    path: str = ""
+    created_at: dt.datetime
+
+
+class FolderCreate(BaseModel):
+    """Создание папки."""
+
+    name: str = Field(min_length=1, max_length=255)
+    parent_id: int | None = None
+
+
+class FolderRename(BaseModel):
+    """Переименование папки."""
+
+    name: str = Field(min_length=1, max_length=255)
+
+
+class FolderMove(BaseModel):
+    """Перемещение папки в другого родителя (None — корень)."""
+
+    parent_id: int | None = None
 
 
 class FileNodeOut(BaseModel):

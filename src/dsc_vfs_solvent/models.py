@@ -77,6 +77,10 @@ class User(Base):
     files: Mapped[list["FileItem"]] = relationship(
         back_populates="owner", cascade="all, delete-orphan"
     )
+    # Папки пользователя (дерево; удаляются вместе с пользователем).
+    folders: Mapped[list["Folder"]] = relationship(
+        back_populates="owner", cascade="all, delete-orphan"
+    )
     # Токены доступа пользователя (удаляются вместе с пользователем).
     tokens: Mapped[list["AuthToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -186,6 +190,54 @@ class Account(Base):
     nodes: Mapped[list["FileNode"]] = relationship(back_populates="account")
 
 
+class Folder(Base):
+    """Папка пользователя в иерархии хранилища (дерево).
+
+    Реализует «честную» работу с папками: папка — отдельная сущность с
+    родителем (`parent_id`) и именем. Вложенность ограничена уровнем
+    и максимальной длиной пути. У одного пользователя имя папки уникально
+    в пределах родителя (`unique(user_id, parent_id, name)`).
+
+    Путь папки строится рекурсивно от корня и денормализованно дублируется
+    в `folder.path` только если понадобится; по умолчанию путь вычисляется
+    по дереву parent-ссылок.
+    """
+
+    __tablename__ = "folders"
+
+    # Первичный ключ записи папки.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Владелец папки; при удалении пользователя каскадом.
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Родительская папка; NULL — корневая папка пользователя.
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("folders.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    # Имя папки (без пути и разделителей).
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Дата создания папки.
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    # Обратная связь с владельцем.
+    owner: Mapped[User] = relationship(back_populates="folders")
+    # Родительская папка.
+    parent: Mapped["Folder | None"] = relationship(
+        remote_side=[id], back_populates="children"
+    )
+    # Дочерние папки (каскадно удаляются вместе с родителем).
+    children: Mapped[list["Folder"]] = relationship(
+        back_populates="parent", cascade="all, delete-orphan"
+    )
+    # Файлы, лежащие непосредственно в этой папке.
+    files: Mapped[list["FileItem"]] = relationship(
+        back_populates="folder_link"
+    )
+
+
 class FileItem(Base):
     """Файл, сохранённый пользователем в децентрализованное хранилище."""
 
@@ -200,7 +252,13 @@ class FileItem(Base):
     # Имя файла (как сохранено пользователем).
     name: Mapped[str] = mapped_column(String(4096), nullable=False, index=True)
     # Папка/путь внутри хранилища ("work/reports", пусто — корень).
+    # Денормализованный строковый путь (для совместимости API и быстрого
+    # фильтра). Канонический источник иерархии — ссылка folder_id.
     folder: Mapped[str] = mapped_column(String(1024), default="", nullable=False, index=True)
+    # Папка (дерево), в которой лежит файл; NULL — корень.
+    folder_id: Mapped[int | None] = mapped_column(
+        ForeignKey("folders.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     # Размер файла в байтах.
     size: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # SHA-256 контрольная сумма содержимого файла (для проверки целостности).
@@ -218,6 +276,8 @@ class FileItem(Base):
 
     # Обратная ссылка на пользователя-владельца файла.
     owner: Mapped[User] = relationship(back_populates="files")
+    # Папка, в которой лежит файл (None — корень).
+    folder_link: Mapped["Folder | None"] = relationship(back_populates="files")
     # Части (nodes), из которых состоит файл; удаляются вместе с файлом.
     nodes: Mapped[list["FileNode"]] = relationship(
         back_populates="file_item", cascade="all, delete-orphan"

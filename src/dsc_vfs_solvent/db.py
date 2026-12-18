@@ -23,6 +23,7 @@ from dsc_vfs_solvent.models import (
     Base,
     FileItem,
     FileNode,
+    Folder,
     PublicLink,
     ShareDownload,
     UploadTask,
@@ -485,6 +486,235 @@ class Database:
                 .order_by(FileItem.folder)
             ).all()
             return [r[0] for r in rows]
+
+    # -- Папки (дерево) ----------------------------------------------------
+
+    def folder(self, folder_id: int, user_id: int) -> Folder | None:
+        """Папка пользователя по id (проверяет владельца)."""
+        with self.session() as s:
+            return s.scalar(
+                select(Folder).where(
+                    Folder.id == folder_id,
+                    Folder.user_id == user_id,
+                )
+            )
+
+    def folder_path(self, folder_id: int, user_id: int) -> str:
+        """Строковый путь папки от корня (например "work/reports").
+
+        Строится по цепочке parent-ссылок; корень папки даёт "". Для
+        несуществующей/чужой папки возвращает пусто.
+        """
+        with self.session() as s:
+            node = s.scalar(
+                select(Folder).where(
+                    Folder.id == folder_id,
+                    Folder.user_id == user_id,
+                )
+            )
+            if node is None:
+                return ""
+            parts: list[str] = []
+            while node is not None:
+                parts.append(node.name)
+                node = node.parent
+            return "/".join(reversed(parts))
+
+    def create_folder(
+        self, user_id: int, name: str, parent_id: int | None = None
+    ) -> Folder:
+        """Создать папку у пользователя (в родителе, по умолчанию в корне).
+
+        Имя нормализуется: убираются разделители, пустые имена отклоняются.
+        """
+        name = name.strip().replace("/", "").replace("\\", "")
+        if not name:
+            raise ValueError("Имя папки не может быть пустым")
+        with self.session() as s:
+            folder = Folder(user_id=user_id, name=name, parent_id=parent_id)
+            s.add(folder)
+            s.flush()
+            s.refresh(folder)
+            return folder
+
+    def rename_folder(
+        self, folder_id: int, user_id: int, new_name: str
+    ) -> Folder | None:
+        """Переименовать папку (обновляет пути дочерних папок и файлов)."""
+        new_name = new_name.strip().replace("/", "").replace("\\", "")
+        if not new_name:
+            raise ValueError("Имя папки не может быть пустым")
+        with self.session() as s:
+            folder = s.scalar(
+                select(Folder).where(
+                    Folder.id == folder_id,
+                    Folder.user_id == user_id,
+                )
+            )
+            if folder is None:
+                return None
+            folder.name = new_name
+            self._recompute_subtree_paths(s, folder, user_id)
+            return folder
+
+    def _recompute_subtree_paths(
+        self, session, folder: Folder, user_id: int
+    ) -> None:
+        """Пересчитать денормализованные `FileItem.folder` для папки и потомков.
+
+        Вызывается после переименования/перемещения папки: обновляет строковые
+        пути всех файлов под папкой, чтобы `GET /files?folder=` оставался
+        согласованным с деревом.
+        """
+        # Собираем поддерево (папка и все потомки), строим каждый путь.
+        visited_here: list[Folder] = [folder]
+        stack = [folder]
+        while stack:
+            n = stack.pop()
+            for child in n.children:
+                child.parent = n  # уверенность в актуальности
+                visited_here.append(child)
+                stack.append(child)
+
+        # Путь каждой папки от корня.
+        for f in visited_here:
+            nodes = [f]
+            p = f.parent
+            while p is not None:
+                nodes.append(p)
+                p = p.parent
+            path = "/".join(reversed([n.name for n in nodes]))
+            # Обновляем файлы, лежащие прямо в этой папке.
+            session.execute(
+                FileItem.__table__.update()
+                .where(FileItem.folder_id == f.id, FileItem.user_id == user_id)
+                .values(folder=path)
+            )
+
+    def move_folder(
+        self, folder_id: int, user_id: int, new_parent_id: int | None
+    ) -> Folder | None:
+        """Переместить папку в другую родительскую (None — корень)."""
+        with self.session() as s:
+            folder = s.scalar(
+                select(Folder).where(
+                    Folder.id == folder_id,
+                    Folder.user_id == user_id,
+                )
+            )
+            if folder is None:
+                return None
+            # Запрет перемещения в собственную ветку (цикл).
+            if new_parent_id is not None:
+                p = s.get(Folder, new_parent_id)
+                if p is None or p.user_id != user_id:
+                    return None
+                cursor = p
+                while cursor is not None:
+                    if cursor.id == folder_id:
+                        raise ValueError("Нельзя переместить папку в её собственную ветку")
+                    cursor = cursor.parent
+            folder.parent_id = new_parent_id
+            folder.parent = s.get(Folder, new_parent_id) if new_parent_id else None
+            self._recompute_subtree_paths(s, folder, user_id)
+            return folder
+
+    def delete_folder(self, folder_id: int, user_id: int) -> bool:
+        """Удалить папку и всё её поддерево.
+
+        Файлы, лежащие в поддереве, переносятся в корень (folder_id=NULL,
+        folder=""), т.к. их данные сохраняются. Папки удаляются каскадом.
+        """
+        subtree_ids = self.folder_subtree_ids(folder_id, user_id)
+        if not subtree_ids:
+            return False
+        with self.session() as s:
+            # Отвязываем файлы поддерева: возвращаем в корень.
+            s.execute(
+                FileItem.__table__.update()
+                .where(
+                    FileItem.user_id == user_id,
+                    FileItem.folder_id.in_(subtree_ids),
+                )
+                .values(folder="", folder_id=None)
+            )
+            s.execute(
+                delete(Folder).where(
+                    Folder.id.in_(subtree_ids),
+                    Folder.user_id == user_id,
+                )
+            )
+            return True
+
+    def folder_subtree_ids(self, folder_id: int, user_id: int) -> set[int]:
+        """Множество id папки и всех её потомков (для владельца)."""
+        with self.session() as s:
+            root = s.scalar(
+                select(Folder).where(
+                    Folder.id == folder_id,
+                    Folder.user_id == user_id,
+                )
+            )
+            if root is None:
+                return set()
+            ids: set[int] = {root.id}
+            stack = [root]
+            while stack:
+                n = stack.pop()
+                for child in n.children:
+                    ids.add(child.id)
+                    stack.append(child)
+            return ids
+
+    def ensure_folder_by_path(
+        self, user_id: int, path: str
+    ) -> int | None:
+        """Найти или создать папку по строковому пути (mkdir -p).
+
+        Возвращает folder_id конечной папки или None, если путь пуст/корень.
+        Каждый сегмент пути нормализуется и создаётся при необходимости.
+        """
+        path = (path or "").strip().strip("/").replace("\\", "/")
+        if not path:
+            return None
+        segments = [p for p in path.split("/") if p]
+        if not segments:
+            return None
+        parent_id: int | None = None
+        with self.session() as s:
+            for seg in segments:
+                seg = seg.strip()
+                if not seg:
+                    continue
+                folder = s.scalar(
+                    select(Folder).where(
+                        Folder.user_id == user_id,
+                        Folder.parent_id == parent_id,
+                        Folder.name == seg,
+                    )
+                )
+                if folder is None:
+                    folder = Folder(user_id=user_id, parent_id=parent_id, name=seg)
+                    s.add(folder)
+                    s.flush()
+                parent_id = folder.id
+            return parent_id
+
+    def set_file_folder_by_path(
+        self, user_id: int, file_id: int, path: str
+    ) -> None:
+        """Назначить файлу папку по пути (создаёт недостающие, sync-путь)."""
+        folder_id = self.ensure_folder_by_path(user_id, path)
+        path_norm = (path or "").strip().strip("/").replace("\\", "/")
+        with self.session() as s:
+            s.execute(
+                FileItem.__table__.update()
+                .where(
+                    FileItem.id == file_id,
+                    FileItem.user_id == user_id,
+                )
+                .values(folder=path_norm, folder_id=folder_id)
+            )
 
     def file_item(self, file_id: int, user_id: int) -> FileItem | None:
         return self._get_owned(FileItem, file_id, user_id)
