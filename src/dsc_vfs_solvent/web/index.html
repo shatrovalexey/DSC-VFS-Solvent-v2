@@ -155,6 +155,36 @@
                 @click="goFolder(folder)"
               >{{ folder }}</button>
             </div>
+            <div class="form-row">
+              <input
+                v-model.trim="newFolderName"
+                type="text"
+                class="input input--sm"
+                placeholder="Имя новой папки (создаётся в текущей)"
+                aria-label="Имя новой папки"
+                @keydown.enter="createFolder"
+              >
+              <button type="button" class="btn btn--ghost btn--sm" @click="createFolder">Создать</button>
+            </div>
+            <div v-if="folderTree.length" class="folder-mgmt">
+              <button
+                v-for="folder in folderTree"
+                :key="folder.id"
+                type="button"
+                class="btn btn--ghost btn--sm"
+                :disabled="currentFolder === folder.path"
+                :title="'Переименовать ' + folder.path"
+                @click="renameFolder(folder)"
+              >✎ {{ folder.path }}</button>
+              <button
+                v-for="folder in folderTree"
+                :key="'d' + folder.id"
+                type="button"
+                class="btn btn--ghost btn--sm btn--danger-ghost"
+                :title="'Удалить ' + folder.path"
+                @click="deleteFolder(folder)"
+              >✕ {{ folder.path }}</button>
+            </div>
           </div>
 
           <div v-if="files.length" class="table-wrap">

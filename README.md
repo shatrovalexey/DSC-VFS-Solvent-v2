@@ -1,4 +1,4 @@
-# dsc-vfs-solvent v2.15
+# dsc-vfs-solvent v2.16
 
 Клиент для **децентрализованного хранения данных** в публичных сетях и службах.
 
@@ -266,6 +266,11 @@ docker compose logs -f app
   (с колонкой `replication`), `file_nodes` — с индексами и внешними ключами.
 * **Миграция `0002_upload_tasks.py`** добавляет таблицу фоновых задач загрузки
   (`upload_tasks`) со статусами pending/running/done/failed.
+* **Миграция `0007_folders.py`** добавляет таблицу `folders` (дерево папок:
+  `id`, `user_id`, `parent_id`, `name`, `created_at` с уникальностью имени внутри
+  одного родителя), колонку `file_items.folder_id` (FK `ON DELETE SET NULL`) —
+  файл может ссылаться на папку в дереве, при этом строка `folder` остаётся
+  денормализованным путём.
 
 Применение миграции к живой базе:
 
@@ -315,6 +320,11 @@ docker compose logs -f app
 | GET | `/api/files/tasks/{task_id}` | Статус фоновой задачи загрузки |
 | GET | `/api/files?folder=...` | Список файлов (своих), опционально в папке |
 | GET | `/api/files/folders` | Список папок (своих) |
+| GET | `/api/files/folders/tree` | Дерево папок (своих) с путями, родителями и временем создания |
+| POST | `/api/files/folders` | Создать папку (в корне или внутри `parent_id`) |
+| PATCH | `/api/files/folders/{id}` | Переименовать папку (обновляет пути вложенных файлов) |
+| POST | `/api/files/folders/{id}/move` | Переместить папку в другого родителя (`parent_id`; `null` — корень) |
+| DELETE | `/api/files/folders/{id}` | Удалить папку с поддеревом; файлы переносятся в корень |
 | GET | `/api/files/{id}` | Информация о файле |
 | GET | `/api/files/{id}/nodes` | Части файла |
 | GET | `/api/files/{id}/download` | Скачать файл (потоково) |
@@ -403,6 +413,27 @@ npm run clean      # удалить каталог dist
 поэтому не требуют реальной связи.
 
 ## История версий
+
+### v2.16
+* **«Честная работа с папками»** — полноценная модель дерева папок:
+  * новая таблица `folders` (`id`, `user_id`, `parent_id`, `name`,
+    `created_at`, уникальность имени внутри одного родителя) и новая связь
+    `file_items.folder_id` (FK `ON DELETE SET NULL`); миграция `0007_folders`;
+  * `FileItem.folder` остаётся денормализованным строковым путём для
+    совместимости API/фильтра и пересчитывается при переименовании/перемещении;
+  * db-методы: `folder`, `folder_path`, `create_folder`, `rename_folder`,
+    `move_folder` (запрет циклов), `delete_folder` (файлы поддерева → корень),
+    `folder_subtree_ids`, `ensure_folder_by_path`, `set_file_folder_by_path`;
+  * новые REST-маршруты: `GET /files/folders/tree`,
+    `POST /files/folders` (создание в корне или внутри `parent_id`),
+    `PATCH /files/folders/{id}` (переименование),
+    `POST /files/folders/{id}/move` (перемещение),
+    `DELETE /files/folders/{id}` (удаление с поддеревом);
+  * загрузка файла с `folder=` теперь привязывает файл к дереву папок
+    (создаёт недостающие узлы `mkdir -p`);
+  * веб-интерфейс: поддержка дерева папок, создание новой папки в текущей,
+    переименование и удаление папок;
+  * автотесты папок в `tests/test_folders.py`.
 
 ### v2.15
 * **Автотесты API** — добавлен набор pytest-тестов (`tests/`, `pytest` + `httpx`

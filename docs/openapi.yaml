@@ -1,19 +1,8 @@
 openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
-  description: 'REST API клиента децентрализованного хранения данных.
-
-    Поддерживаются хранилища FTP, FTPS, SFTP и IMAP.
-
-
-    Авторизация: Bearer-токен, получаемый через `/api/auth/login`
-
-    или `/api/auth/register`. Все эндпоинты, кроме `/api/auth/*`,
-
-    требуют заголовок `Authorization: Bearer <token>`.
-
-    '
-  version: 2.15.0
+  description: REST API клиента децентрализованного хранения данных
+  version: 2.16.0
 paths:
   /api/auth/register:
     post:
@@ -112,7 +101,8 @@ paths:
       tags:
       - core
       summary: Forgot Password
-      description: 'Восстановление пароля: сервер генерирует случайный пароль и шлёт на e-mail.
+      description: 'Восстановление пароля: сервер генерирует случайный пароль и шлёт
+        на e-mail.
 
 
         Если передан заголовок X-VFS-Key со старым ключом пользователя
@@ -778,6 +768,150 @@ paths:
                 title: Response List Folders Api Files Folders Get
       security:
       - HTTPBearer: []
+    post:
+      tags:
+      - core
+      summary: Create Folder
+      description: Создать папку (в корне или внутри parent_id).
+      operationId: create_folder_api_files_folders_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FolderCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FolderOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /api/files/folders/tree:
+    get:
+      tags:
+      - core
+      summary: List Folder Tree
+      description: Дерево папок пользователя (папки с путями).
+      operationId: list_folder_tree_api_files_folders_tree_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/FolderOut'
+                type: array
+                title: Response List Folder Tree Api Files Folders Tree Get
+      security:
+      - HTTPBearer: []
+  /api/files/folders/{folder_id}:
+    patch:
+      tags:
+      - core
+      summary: Rename Folder
+      description: Переименовать папку (обновляет пути вложенных файлов).
+      operationId: rename_folder_api_files_folders__folder_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: folder_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Folder Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FolderRename'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FolderOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - core
+      summary: Delete Folder
+      description: Удалить папку с поддеревом; файлы переносятся в корень.
+      operationId: delete_folder_api_files_folders__folder_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: folder_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Folder Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/files/folders/{folder_id}/move:
+    post:
+      tags:
+      - core
+      summary: Move Folder
+      description: Переместить папку в другого родителя (None — корень).
+      operationId: move_folder_api_files_folders__folder_id__move_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: folder_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Folder Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FolderMove'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FolderOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/files/bulk-delete:
     post:
       tags:
@@ -1161,7 +1295,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ShareDownloadOut'
-                title: Response List Share Downloads Api Shares  Link Id  Downloads Get
+                title: Response List Share Downloads Api Shares  Link Id  Downloads
+                  Get
         '422':
           description: Validation Error
           content:
@@ -1470,6 +1605,11 @@ components:
           type: string
           title: Folder
           default: ''
+        folder_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Folder Id
         created_at:
           type: string
           format: date-time
@@ -1482,6 +1622,74 @@ components:
       - checksum
       - created_at
       title: FileOut
+    FolderCreate:
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Name
+        parent_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Parent Id
+      type: object
+      required:
+      - name
+      title: FolderCreate
+      description: Создание папки.
+    FolderMove:
+      properties:
+        parent_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Parent Id
+      type: object
+      title: FolderMove
+      description: Перемещение папки в другого родителя (None — корень).
+    FolderOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        parent_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Parent Id
+        name:
+          type: string
+          title: Name
+        path:
+          type: string
+          title: Path
+          default: ''
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - parent_id
+      - name
+      - created_at
+      title: FolderOut
+      description: Папка в дереве пользователя.
+    FolderRename:
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Name
+      type: object
+      required:
+      - name
+      title: FolderRename
+      description: Переименование папки.
     HTTPValidationError:
       properties:
         detail:
@@ -1903,15 +2111,3 @@ components:
     HTTPBearer:
       type: http
       scheme: bearer
-servers:
-- url: http://127.0.0.1:8000
-  description: Локальный сервер по умолчанию
-tags:
-- name: auth
-  description: Регистрация, вход и управление токенами
-- name: accounts
-  description: Учётные записи внешних хранилищ
-- name: files
-  description: Файлы в децентрализованном хранилище
-- name: admin
-  description: Администрирование (баны пользователей)

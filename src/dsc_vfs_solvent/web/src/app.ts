@@ -33,6 +33,15 @@ interface FileItem {
   size: number;
   replication: string;
   folder: string;
+  folder_id: number | null;
+  created_at: string;
+}
+
+interface FolderItem {
+  id: number;
+  parent_id: number | null;
+  name: string;
+  path: string;
   created_at: string;
 }
 
@@ -262,6 +271,8 @@ createApp(
         uploadFolder: "",
         currentFolder: "",
         folders: [] as string[],
+        folderTree: [] as FolderItem[],
+        newFolderName: "",
         selectedIds: [] as number[],
         // Публичная ссылка, показываемая в модале (null — закрыт).
         share: null as ShareLink | null,
@@ -565,7 +576,62 @@ createApp(
 
       async loadFolders(): Promise<void> {
         try {
-          this.folders = await this.api("/files/folders");
+          this.folderTree = await this.api("/files/folders/tree");
+          this.folders = this.folderTree.map((f: FolderItem) => f.path).sort();
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      folderTargetId(): number | null {
+        const cur = this.folderTree.find((f: FolderItem) => f.path === this.currentFolder);
+        return cur ? cur.id : null;
+      },
+
+      async createFolder(): Promise<void> {
+        const name = this.newFolderName.trim();
+        if (!name) {
+          this.toast("Укажите имя папки", true);
+          return;
+        }
+        try {
+          const parent_id = this.folderTargetId();
+          await this.api("/files/folders", {
+            method: "POST",
+            body: JSON.stringify({ name, parent_id }),
+          });
+          this.newFolderName = "";
+          await this.loadFolders();
+          this.toast("Папка создана");
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async renameFolder(folder: FolderItem): Promise<void> {
+        const name = window.prompt("Новое имя папки:", folder.name);
+        if (!name || name.trim() === folder.name) return;
+        try {
+          await this.api(`/files/folders/${folder.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({ name: name.trim() }),
+          });
+          await Promise.all([this.loadFolders(), this.loadFiles()]);
+          this.toast("Папка переименована");
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async deleteFolder(folder: FolderItem): Promise<void> {
+        if (!window.confirm(`Удалить папку «${folder.path}»? Файлы в ней переместятся в корень.`)) {
+          return;
+        }
+        try {
+          await this.api(`/files/folders/${folder.id}`, { method: "DELETE" });
+          if (this.currentFolder === folder.path) this.currentFolder = "";
+          await Promise.all([this.loadFolders(), this.loadFiles()]);
+          this.toast("Папка удалена");
         } catch (e) {
           this.toast((e as Error).message, true);
         }
@@ -578,7 +644,7 @@ createApp(
 
       async loadAll(): Promise<void> {
         try {
-          await Promise.all([this.loadFiles(), this.loadAccounts()]);
+          await Promise.all([this.loadFiles(), this.loadFolders(), this.loadAccounts()]);
         } catch (e) {
           this.toast((e as Error).message, true);
         }

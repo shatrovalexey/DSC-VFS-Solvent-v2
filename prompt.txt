@@ -129,14 +129,14 @@ docs/
     openapi.yaml                # OpenAPI 3.1 спецификация REST API
     postman_collection.json     # коллекция Postman
 src/dsc_vfs_solvent/
-    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.15.0)
+    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.16.0)
     auth.py                     # регистрация, вход, токены, админ-проверка
     crypto.py                   # AES-256-CFB/GCM, PBKDF2, Argon2id-пароли, RSA-OAEP, master-ключи
     db.py                       # SQLAlchemy 2.0 (PostgreSQL), фильтрация по user_id, транзакции
     keyring.py                  # приём/кэш ключей пользователей (RSA, TTL)
     log.py                      # логирование
     mailer.py                   # отправка писем: коды подтверждения, восстановление пароля
-    models.py                   # ORM: User, AuthToken, VerificationCode, Account, FileItem, FileNode, UploadTask
+    models.py                   # ORM: User, AuthToken, VerificationCode, Account, FileItem, FileNode, UploadTask, Folder
     ratelimit.py                # in-memory rate limiting для эндпоинтов аутентификации
     settings.py                 # AppSettings (JSON + env DSC_VFS_CONFIG)
     py.typed
@@ -543,9 +543,33 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.15.0.
+Версия проекта: 2.16.0.
 
 ## История версий
+
+* **v2.16.0** — «честная работа с папками» (подготовка к WebDAV):
+  * **`models.py`**: новый ORM-класс `Folder` (дерево: `id`, `user_id`,
+    `parent_id`, `name`, `created_at`; уникальность имени внутри одного
+    родителя) + колонка `FileItem.folder_id` (FK `ON DELETE SET NULL`,
+    relationship `FileItem.folder_link`). Строка `FileItem.folder` остаётся
+    денормализованным путём для совместимости API и пересчитывается при
+    rename/move.
+  * **Миграция `0007_folders.py`** — таблица `folders`, индексы, колонка и FK
+    `file_items.folder_id`; применена (`alembic upgrade head`).
+  * **`db.py`**: `folder`, `folder_path`, `create_folder` (стрип `/\`),
+    `rename_folder`+`_recompute_subtree_paths`, `move_folder` (запрет циклов),
+    `delete_folder` (файлы поддерева → корень), `folder_subtree_ids`,
+    `ensure_folder_by_path`, `set_file_folder_by_path`.
+  * **`api/routes.py`**: маршруты `GET /files/folders/tree`,
+    `POST /files/folders`, `PATCH /files/folders/{id}`, `POST /files/folders/{id}/move`,
+    `DELETE /files/folders/{id}`. Импорт `select` из SQLAlchemy. Загрузка с
+    `folder=` привязывает файл к дереву (`set_file_folder_by_path`).
+  * **`api/schemas.py`**: `FileOut.folder_id`, схемы `FolderOut`/`FolderCreate`/
+    `FolderRename`/`FolderMove`.
+  * **Веб-интерфейс** (`web/src/app.ts`, `web/index.html`): дерево папок,
+    создание в текущей папке, переименование/удаление.
+  * **`tests/test_folders.py`** — 7 тестов на папки; всего 26 тестов.
+  Версия — 2.16.0.
 
 * **v2.15.0** — автотесты API + исправления найденных багов:
   * **`tests/`** — pytest + httpx TestClient: `conftest.py` (локальная PG,
