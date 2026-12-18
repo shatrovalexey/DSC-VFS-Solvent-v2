@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -238,9 +240,73 @@ class _AppState:
         self.upload_executor: ThreadPoolExecutor | None = None
         # Ограничитель частоты запросов к эндпоинтам аутентификации.
         self.auth_limiter: ratelimit.RateLimiter | None = None
+        # Брокер событий прогресса фоновых загрузок (для SSE-потока).
+        self.upload_events: UploadEventBroker | None = None
 
 
 app_state = _AppState()
+
+
+class UploadEventBroker:
+    """Событийный брокер прогресса загрузки для SSE-потока.
+
+    Фоновый воркер загрузки (обычный поток) публикует события прогресса; для
+    каждого `task_id` подписчики (SSE-генераторы, выполняемые в main event
+    loop FastAPI) получают их через собственную `asyncio.Queue`.
+
+    Главное требование — потокобезопасная публикация из фонового потока:
+    при подписке (`subscribe`, вызывается в async-контексте) запоминается
+    event loop, в котором крутится очередь; при публикации используется
+    `loop.call_soon_threadsafe`, чтобы доставить событие в правильный поток.
+    """
+
+    def __init__(self) -> None:
+        # task_id -> {(loop, queue)}
+        self._subs: dict[int, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]]] = {}
+        self._lock = threading.Lock()
+
+    def subscribe(self, task_id: int) -> asyncio.Queue:
+        """Создать очередь событий для task_id для текущего (async) потока."""
+        queue: asyncio.Queue = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+        with self._lock:
+            self._subs.setdefault(task_id, set()).add((loop, queue))
+        return queue
+
+    def unsubscribe(self, task_id: int, queue: asyncio.Queue) -> None:
+        """Убрать очередь подписчика; при пустом наборе — удалить ключ task_id."""
+        with self._lock:
+            subs = self._subs.get(task_id)
+            if subs is None:
+                return
+            subs = {(loop, q) for (loop, q) in subs if q is not queue}
+            if subs:
+                self._subs[task_id] = subs
+            else:
+                self._subs.pop(task_id, None)
+
+    def publish(self, task_id: int, payload: dict) -> None:
+        """Опубликовать событие всем подписчикам task_id (потокобезопасно).
+
+        Вызывается из фонового потока загрузки. Для каждого подписчика
+        планирует `queue.put_nowait` в event loop, которому принадлежит
+        очередь (через `call_soon_threadsafe`).
+        """
+        with self._lock:
+            subs = list(self._subs.get(task_id, set()))
+        for loop, queue in subs:
+            try:
+                loop.call_soon_threadsafe(queue.put_nowait, payload)
+            except RuntimeError:
+                # Loop уже закрыт (клиент отключился / приложение останавливается).
+                log.debug("SSE: loop закрыт, событие не доставлено task_id=%s", task_id)
+
+
+def get_upload_event_broker() -> UploadEventBroker:
+    """Вернуть общий брокер событий загрузки (создаёт при первом обращении)."""
+    if app_state.upload_events is None:
+        app_state.upload_events = UploadEventBroker()
+    return app_state.upload_events
 
 
 def get_auth_limiter(settings: SettingsDep) -> ratelimit.RateLimiter:

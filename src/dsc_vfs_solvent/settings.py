@@ -38,6 +38,10 @@ class AppSettings(BaseModel):
     # Ограничивает число потоков воркеров и пиковое потребление соединений
     # к хранилищам и БД при параллельных upload-задачах.
     upload_workers: int = Field(default=4, ge=1, le=64)
+    # Максимальное число одновременно активных загрузок на одного пользователя
+    # (задач в статусе pending/running). Защита от неограниченного запуска
+    # фоновых задач одним пользователем.
+    max_active_uploads_per_user: int = Field(default=5, ge=1, le=1000)
     # Ограничение частоты запросов к эндпоинтам аутентификации:
     # максимум rate_limit_max событий (по IP или e-mail) за rate_limit_window
     # секунд — защита от brute-force и перебора кодов.
@@ -70,6 +74,13 @@ class AppSettings(BaseModel):
     # в конфигурации сервера, в БД не попадает.
     master_key: str = ""
     log_level: str = "INFO"
+    # Файл лога с ротацией (пусто — писать только в stdout).
+    # По умолчанию логи пишутся и в stdout, и в этот файл (data/logs).
+    log_file: Path = Path("data/logs/dsc_vfs_solvent.log")
+    # Максимальный размер одного файла лога до ротации (байт) и число
+    # хранимых ротационных файлов (backupCount).
+    log_max_bytes: int = Field(default=5 * 1024 * 1024, ge=64 * 1024)
+    log_backup_count: int = Field(default=5, ge=1, le=100)
     config_file: Path = Path("config/settings.json")
 
     def database_url(self) -> str:
@@ -134,7 +145,11 @@ class AppSettings(BaseModel):
             "SMTP_PASSWORD": "smtp_password",
             "SMTP_FROM": "smtp_from",
             "LOG_LEVEL": "log_level",
+            "LOG_FILE": "log_file",
+            "LOG_MAX_BYTES": "log_max_bytes",
+            "LOG_BACKUP_COUNT": "log_backup_count",
             "UPLOAD_WORKERS": "upload_workers",
+            "MAX_ACTIVE_UPLOADS_PER_USER": "max_active_uploads_per_user",
             "RATE_LIMIT_MAX": "rate_limit_max",
             "RATE_LIMIT_WINDOW": "rate_limit_window",
             "TOKEN_TTL_SECONDS": "token_ttl_seconds",

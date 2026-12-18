@@ -8,7 +8,7 @@ info:
     Авторизация: Bearer-токен, получаемый через `/api/auth/login`
     или `/api/auth/register`. Все эндпоинты, кроме `/api/auth/*`,
     требуют заголовок `Authorization: Bearer <token>`.
-  version: 2.9.0
+  version: 2.10.0
 servers:
   - url: http://127.0.0.1:8000
     description: Локальный сервер по умолчанию
@@ -564,6 +564,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UploadTaskOut'
+        '401':
+          description: Требуется авторизация
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Задача не найдена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/files/tasks/{task_id}/stream:
+    get:
+      tags: [files]
+      summary: Поток прогресса загрузки (Server-Sent Events)
+      description: |
+        Отдаёт события text/event-stream с обновлениями статуса задачи загрузки
+        в реальном времени (data: JSON). Начальное событие — текущий статус из
+        БД; далее события по мере обработки частей; завершающее done/failed.
+      operationId: streamUploadTask
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: task_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Поток событий прогресса (text/event-stream)
+          content:
+            text/event-stream:
+              schema:
+                type: string
         '401':
           description: Требуется авторизация
           content:
@@ -1157,6 +1193,13 @@ components:
           type: integer
           minimum: 1
           maximum: 64
+        max_active_uploads_per_user:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: |
+            Максимум одновременно активных загрузок на одного пользователя
+            (задач в статусе pending/running).
         verify_account_on_save:
           type: boolean
           description: |

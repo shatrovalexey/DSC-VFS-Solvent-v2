@@ -34,9 +34,10 @@
 «убивает» файл. При `migrate_account` каждая копия переносится по отдельности.
 Число реплик ограничено числом доступных аккаунтов; загрузка файла с уровнем
 репликации выполняется `POST /files?replication=...`. Уровень существующего
-файла можно повысить (`POST /files/{id}/replicate?level=...`,
-`StorageManager.replicate_file`): недостающие копии дописываются на свободные
-включённые аккаунты; понижение уровня невозможно.
+файла можно изменить (`POST /files/{id}/replicate?level=...`,
+`StorageManager.replicate_file`/`dereplicate_file`): недостающие копии
+дописываются на свободные включённые аккаунты, а лишние удаляются (минимум
+одна копия на часть сохраняется).
 
 Изменения модели данных: у `FileItem` появилось поле `replication`
 (String(16), default "low", `high`/`medium`/`low`).
@@ -73,6 +74,7 @@
   * редактируются лимиты частоты запросов (`rate_limit_max`/`rate_limit_window`),
     сроки действия токена (`token_ttl_seconds`) и кода (`code_ttl_seconds`),
     размер чанка (`chunk_size`), число фоновых воркеров (`upload_workers`),
+    лимит активных загрузок на пользователя (`max_active_uploads_per_user`),
     проверка подключения аккаунта при сохранении (`verify_account_on_save`,
     checkbox) и SMTP-настройки (`smtp_host/port/user/password/from`);
   * изменения валидируются через pydantic (`SettingsUpdate` в schemas.py),
@@ -126,7 +128,7 @@ docs/
     openapi.yaml                # OpenAPI 3.1 спецификация REST API
     postman_collection.json     # коллекция Postman
 src/dsc_vfs_solvent/
-    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.9.0)
+    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.10.0)
     auth.py                     # регистрация, вход, токены, админ-проверка
     crypto.py                   # AES-256-CFB/GCM, PBKDF2, Argon2id-пароли, RSA-OAEP, master-ключи
     db.py                       # SQLAlchemy 2.0 (PostgreSQL), фильтрация по user_id, транзакции
@@ -285,8 +287,13 @@ S3 (path — имя бакета) и VK (path — group_id) не использ�
   число копий (`_replicas_for`) с фактическим; недостающие копии дописываются
   на свободные включённые аккаунты (наименее загруженные — сначала).
   Источник данных — существующая реплика части (с проверкой `node.checksum`).
-  Понижение уровня невозможно; при отсутствии недостающих копий возвращает 0.
-  По завершении обновляет `FileItem.replication` на целевой уровень.
+  При отсутствии недостающих копий возвращает 0.
+* `dereplicate_file(file_id, user_id, level) -> removed_count` — понижение
+  уровня репликации: лишние копии частей (сверх желаемого для уровня) удаляются
+  из хранилищ и их `FileNode` из БД; на каждую позицию остаётся минимум 1
+  копия. Копии удаляются с наиболее заполненных аккаунтов.
+  Оба метода обновляют `FileItem.replication`. Маршрут
+  `POST /api/files/{id}/replicate?level=` вызывает нужный по направлению.
 * **Isolation of the DB layer from storage drivers via DI**: `StorageManager` does
   itself. The driver-type selection and per-account password decryption are moved
   out of the manager into the driver factory `_make_driver_factory(settings,
@@ -350,11 +357,12 @@ S3 (path — имя бакета) и VK (path — group_id) не использ�
 | DELETE | `/api/accounts/{id}` | Удалить аккаунт; части переносятся (migrate_account); при отсутствии других аккаунтов — уничтожаются (destroy_account) |
 | POST | `/api/files` | Принять файл (multipart) — **фоново**: сразу возвращает `task_id` (UploadAccepted, status=pending), файл сохраняется во временный файл и обрабатывается в фоне; query `replication=low/medium/high` |
 | GET | `/api/files/tasks/{task_id}` | Статус фоновой задачи загрузки (UploadTaskOut): pending/running/done/failed, processed_chunks |
+| GET | `/api/files/tasks/{task_id}/stream` | Поток прогресса загрузки (Server-Sent Events, text/event-stream) |
 | GET | `/api/files` | Список файлов |
 | GET | `/api/files/{id}` | Информация о файле |
 | GET | `/api/files/{id}/nodes` | Части файла |
 | GET | `/api/files/{id}/download` | Скачать файл (StreamingResponse) |
-| POST | `/api/files/{id}/replicate?level=` | Повысить уровень репликации файла (StorageManager.replicate_file) |
+| POST | `/api/files/{id}/replicate?level=` | Привести уровень репликации к target (повысить недостающие или удалить лишние копии; replicate_file/dereplicate_file) |
 | DELETE | `/api/files/{id}` | Удалить файл |
 
 Учётные записи хранилищ (создание/обновление) валидируются на бэкенде
@@ -395,9 +403,15 @@ login/access_token), `_prepare_account_driver` собирает драйвер �
 * Статус задачи читается через `GET /api/files/tasks/{task_id}` (UploadTaskOut).
   Маршрут объявляется **до** `GET /api/files/{file_id}`, чтобы FastAPI не
   перехватывал `tasks/{task_id}` как id файла.
-* Веб-интерфейс после `POST /files` автоматически опрашивает статус задачи
-  (интервал 1,5 с): показывает прогресс (число обработанных частей) и
-  сообщение об ошибке при `failed`.
+* **Реальный прогресс (SSE)**: `GET /api/files/tasks/{task_id}/stream` отдаёт
+  события text/event-stream. Фоновый воркер публикует статусы/прогресс через
+  `UploadEventBroker` (deps.py) — потокобезопасно
+  (`loop.call_soon_threadsafe` из потока воркера). Веб-интерфейс после
+  `POST /files` подключается к этому потоку через `EventSource` и показывает
+  прогресс в реальном времени (без polling).
+* **Rate-limit загрузок**: `POST /api/files` перед созданием задачи проверяет
+  `db.count_active_upload_tasks(user_id)` против
+  `AppSettings.max_active_uploads_per_user` (default 5); при превышении — 429.
 * **Очистка «зависших» задач**: при старте сервера задачи со статусом
   `pending`/`running` (воркер не завершился из-за перезапуска) помечаются
   как `failed` через `Database.fail_stuck_upload_tasks()`, а их временные
@@ -457,6 +471,8 @@ db_host=127.0.0.1, db_port=5432, db_user=postgres, db_password, db_name;
 DSN собирается методом database_url(). data_dir=data, chunk_size=1 МБ
 (мин. 64 КБ), api_host=127.0.0.1, api_port=8000,
 upload_workers=4 (макс. число параллельных фоновых загрузок),
+max_active_uploads_per_user=5 (макс. активных загрузок на одного пользователя,
+env MAX_ACTIVE_UPLOADS_PER_USER),
 rate_limit_max=20 / rate_limit_window=60 (лимит частоты запросов к
 auth-эндпоинтам, env RATE_LIMIT_MAX/RATE_LIMIT_WINDOW),
 token_ttl_seconds=2592000 (срок токена доступа, env TOKEN_TTL_SECONDS;
@@ -468,7 +484,10 @@ SMTP (`smtp_host/port/user/password/from`, env SMTP_*); пустой smtp_host �
 rsa_private_pem/rsa_public_pem (RSA-пара сервера для передачи ключей
 пользователей, генерируется при первом запуске), master_key (серверный ключ
 для шифрования ключей частей файлов FileNode.password, генерируется при первом
-запуске, в БД не сохраняется), log_level=INFO,
+запуске, в БД не сохраняется), log_level=INFO, log_file=data/logs/... (файл
+лога с ротацией; если задан — логи идут и в stdout, и в файл),
+log_max_bytes=5 МБ / log_backup_count=5 (ротация RotatingFileHandler, env
+LOG_FILE/LOG_MAX_BYTES/LOG_BACKUP_COUNT),
 config_file=config/settings.json. Загрузка из JSON, если файл существует;
 путь можно задать env `DSC_VFS_CONFIG`. Схема БД управляется **Alembic**
 (см. раздел «Хранилища и драйверы»); для новых пустых схем можно применить
@@ -515,10 +534,24 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.9.0.
+Версия проекта: 2.10.0.
 
 ## История версий
 
+* **v2.10.0** — реальный прогресс загрузок и управление репликацией:
+  * **SSE** — `GET /api/files/tasks/{id}/stream` отдаёт события прогресса
+    загрузки в реальном времени (брокер `UploadEventBroker` в `deps.py`,
+    публикация из фонового потока через `loop.call_soon_threadsafe`);
+    UI переведён с polling на EventSource.
+  * **Понижение уровня репликации** — `StorageManager.dereplicate_file` +
+    обоюдный маршрут `POST /api/files/{id}/replicate?level=...` (повышает или
+    удаляет лишние копии, минимум 1 на часть).
+  * **Rate-limit загрузок** — настройка `max_active_uploads_per_user`
+    (default 5): `POST /api/files` отклоняет (429) при превышении активных
+    задач загрузки у пользователя.
+  * **Ротация логов** — `setup_logging` дополнительно пишет в файл с ротацией
+    (`log_file`, `log_max_bytes`, `log_backup_count` в AppSettings).
+  Версия — 2.10.0.
 * **v2.9.0** — добавлен драйвер **SMB** (`storage/smb.py`, `SMBDriver`):
   хранение частей файлов в SMB/CIFS-шаре через `smbprotocol` (модуль
   `smbclient`, стиль os). Поля: host — сервер, port — 445, login —

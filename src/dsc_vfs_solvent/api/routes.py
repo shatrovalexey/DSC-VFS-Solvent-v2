@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -29,6 +30,7 @@ from dsc_vfs_solvent.api.deps import (
     get_auth_limiter,
     get_db,
     get_storage_manager,
+    get_upload_event_broker,
     get_user_key_store,
 )
 from dsc_vfs_solvent.api.schemas import (
@@ -379,6 +381,11 @@ _FILES_FIELDS = [
         "hint": "Число параллельных загрузок файлов",
     },
     {
+        "key": "max_active_uploads_per_user",
+        "label": "Активных загрузок на пользователя",
+        "hint": "Максимум одновременно обрабатываемых загрузок одним пользователем",
+    },
+    {
         "key": "verify_account_on_save",
         "label": "Проверять подключение аккаунта при сохранении",
         "hint": "Рекомендуется: при добавлении/изменении аккаунта устанавливать соединение с хранилищем",
@@ -436,7 +443,7 @@ def _settings_sections(settings) -> list[SectionOut]:
         ("ttl", "Сроки действия",
          ("token_ttl_seconds", "code_ttl_seconds")),
         ("files_workers", "Файлы и воркеры",
-         ("chunk_size", "upload_workers", "verify_account_on_save")),
+         ("chunk_size", "upload_workers", "max_active_uploads_per_user", "verify_account_on_save")),
         ("smtp", "Почта (SMTP)",
          ("smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from")),
     ):
@@ -773,6 +780,18 @@ async def upload_file(
     db = app_state.db
     if db is None:
         raise HTTPException(status_code=500, detail="БД не инициализирована")
+    # Rate-limit: максимальное число одновременно активных загрузок
+    # на пользователя (настройка max_active_uploads_per_user).
+    active = db.count_active_upload_tasks(current_user.id)
+    if active >= settings.max_active_uploads_per_user:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Слишком много одновременных загрузок "
+                f"(максимум {settings.max_active_uploads_per_user}). "
+                "Дождитесь завершения текущих"
+            ),
+        )
     task = db.create_upload_task(user_id=current_user.id, name=file.filename, replication=replication)
     try:
         target_dir = settings.data_dir / "uploads"
@@ -817,11 +836,22 @@ def _process_upload(task_id: int, user_id: int, user_key: str | None, replicatio
         return
     src = _tmp_path(settings, task_id)
     manager = build_storage_manager(settings, db, user_key)
+    broker = get_upload_event_broker()
+
+    def _emit(status: str, **extra) -> None:
+        """Опубликовать событие статуса задачи всем подписчикам SSE."""
+        broker.publish(
+            task_id,
+            {"task_id": task_id, "status": status, **extra},
+        )
+
     try:
         db.update_upload_task(task_id, user_id, status="running")
+        _emit("running")
 
         def _progress(done_chunks: int) -> None:
             db.update_upload_task(task_id, user_id, processed_chunks=done_chunks)
+            _emit("running", processed_chunks=done_chunks)
 
         with src.open("rb") as f:
             file_id = manager.store_stream(
@@ -832,8 +862,10 @@ def _process_upload(task_id: int, user_id: int, user_key: str | None, replicatio
                 progress_cb=_progress,
             )
         db.update_upload_task(task_id, user_id, status="done", file_item_id=file_id)
+        _emit("done", file_item_id=file_id)
     except Exception as exc:
         db.update_upload_task(task_id, user_id, status="failed", error=str(exc)[:1024])
+        _emit("failed", error=str(exc)[:1024])
     finally:
         try:
             src.unlink(missing_ok=True)
@@ -856,6 +888,69 @@ def get_upload_task(
     if task is None:
         raise HTTPException(status_code=404, detail="Задача не найдена")
     return task
+
+
+@router.get("/files/tasks/{task_id}/stream")
+async def stream_upload_task(
+    task_id: int,
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> StreamingResponse:
+    """Поток реального прогресса фоновой загрузки (Server-Sent Events).
+
+    Отдаёт события `application/x-ndjson`-formatted text/event-stream c
+    обновлениями статуса задачи: начальное событие со статусом из БД, далее
+    события прогресса в реальном времени от фонового воркера, завершающее
+    событие `done`/`failed`. Когда задача завершена, поток закрывается.
+    """
+    task = db.upload_task(task_id, current_user.id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Задача не найдена")
+
+    broker = get_upload_event_broker()
+    queue = broker.subscribe(task_id)
+
+    # Начальное состояние: статус и прогресс из БД (на случай, если события
+    # уже прошли до подписки).
+    initial = {
+        "task_id": task.id,
+        "status": task.status,
+        "processed_chunks": task.processed_chunks,
+        "error": task.error,
+        "file_item_id": task.file_item_id,
+    }
+
+    async def _render(payload: dict) -> str:
+        return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    async def event_source():
+        try:
+            yield await _render(initial)
+            done_status = {"done", "failed"}
+            if initial["status"] in done_status:
+                return
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=30)
+                except asyncio.TimeoutError:
+                    # Таймаут — отдаём heartbeat, чтобы соединение не закрыли.
+                    yield ": keep-alive\n\n"
+                    continue
+                yield await _render(event)
+                if event.get("status") in done_status:
+                    return
+        finally:
+            broker.unsubscribe(task_id, queue)
+
+    return StreamingResponse(
+        event_source(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/files", response_model=list[FileOut])
@@ -939,23 +1034,36 @@ def replicate_file(
     file_id: int,
     current_user: CurrentUser,
     manager: Annotated[StorageManager, Depends(get_storage_manager)],
+    db: Annotated[Database, Depends(get_db)],
     level: str = Query(default="high", description="Целевой уровень репликации: low/medium/high"),
 ) -> MessageResponse:
-    """Повысить уровень репликации существующего файла.
+    """Изменить уровень репликации существующего файла (в обе стороны).
 
-    Добавляет недостающие копии частей на включённые аккаунты. Уровень
-    понижать нельзя: если файл уже на требуемом (или более высоком) уровне,
-    ничего не происходит.
+    Приводит число копий частей к целевому уровню: если целевой уровень выше
+    текущего — добавляются недостающие копии; если ниже — лишние копии
+    удаляются (минимум на части всегда остаётся одна копия).
     """
     if level not in REPLICATION_LEVELS:
         raise HTTPException(status_code=400, detail="Неверный уровень репликации")
+    # Определяем направление по текущему уровню файла.
+    item = db.file_item(file_id, current_user.id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Файл не найден")
+    ordering = {"low": 0, "medium": 1, "high": 2}
     try:
-        added = manager.replicate_file(file_id, current_user.id, level)
+        if ordering[level] > ordering[item.replication]:
+            changed = manager.replicate_file(file_id, current_user.id, level)
+            verb, target = "повышен", "добавлено копий"
+        elif ordering[level] < ordering[item.replication]:
+            changed = manager.dereplicate_file(file_id, current_user.id, level)
+            verb, target = "понижен", "удалено копий"
+        else:
+            changed = 0
+            verb, target = "", "копии не требовались"
     except StorageError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    message = (
-        f"Уровень репликации повышен до {level}, добавлено копий: {added}"
-        if added
-        else f"Файл уже на уровне {level} — копии не требовались"
-    )
+    if changed:
+        message = f"Уровень репликации {verb} до {level}, {target}: {changed}"
+    else:
+        message = f"Файл уже на уровне {level} — {target or 'изменения не требуются'}"
     return MessageResponse(message=message)

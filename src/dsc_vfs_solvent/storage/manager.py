@@ -1028,3 +1028,101 @@ class StorageManager:
             file_id, level, added,
         )
         return added
+
+    # -- Понижение уровня репликации --------------------------------------
+
+    def dereplicate_file(self, file_id: int, user_id: int, level: str) -> int:
+        """Понизить уровень репликации существующего файла (убрать лишние копии).
+
+        Для каждой части файла число реплик сокращается до желаемого для
+        нового уровня (`_replicas_for`). Лишние копии (сверх желаемого)
+        удаляются из внешних хранилищ и их записи `FileNode` из БД.
+        На каждую позицию всегда остаётся минимум 1 копия — данные файла не
+        теряются; если текущий уровень уже <= желаемого, ничего не делается.
+
+        Для удаления выбираются копии с **наиболее** загруженных аккаунтов
+        (данные лучше равномерно распределять на другие хранилища).
+
+        Возвращает количество удалённых копий частей.
+        """
+        if level not in ("low", "medium", "high"):
+            raise StorageError(f"Некорректный уровень репликации: {level}")
+        item, nodes = self.db.get_file_with_nodes(file_id, user_id)
+        if item is None:
+            raise StorageError(f"Файл не найден: id={file_id}")
+        if not nodes:
+            raise StorageError(f"У файла нет частей: id={file_id}")
+
+        accounts = self._enabled_accounts(user_id)
+        desired = max(1, self._replicas_for(level, len(accounts)))
+
+        # Позиции и их реплики.
+        positions: dict[int, list[FileNode]] = {}
+        for node in nodes:
+            positions.setdefault(node.position, []).append(node)
+
+        # Если во всех позициях уже <= desired копий — понижать нечего.
+        if all(len(replicas) <= desired for replicas in positions.values()):
+            log.info(
+                "Файл id=%s уже на уровне %s — понижение не требуется",
+                file_id, level,
+            )
+            return 0
+
+        pool = self._new_driver_pool()
+        removed = 0
+        try:
+            # Загрузка аккаунтов (число сохранённых частей) — для выбора
+            # аккаунтов, с которых убирать копии.
+            load = {
+                a.id: self.db.count_nodes_for_account(a.id) for a in accounts
+            }
+
+            for position, replicas in positions.items():
+                excess = len(replicas) - desired
+                if excess <= 0:
+                    continue
+                # Сортируем реплики по загрузке их аккаунта по убыванию:
+                # удаляем с наиболее заполненных хранилищ.
+                candidates = sorted(
+                    replicas,
+                    key=lambda n: (load.get(n.account_id, 0), random.random()),
+                    reverse=True,
+                )
+                for node in candidates[:excess]:
+                    account = self.db.account(node.account_id, user_id)
+                    if account is None:
+                        continue
+                    driver, lock = pool.get(account)
+                    try:
+                        with lock:
+                            driver.purge(node.remote_id)
+                    except BaseException:  # noqa: BLE001
+                        # Не удалось удалить remote-часть — пропускаем
+                        # (запись в БД не трогаем, чтобы не терять данные).
+                        log.warning(
+                            "Не удалось удалить копию части position=%s "
+                            "аккаунта id=%s: %s",
+                            position, node.account_id, node.remote_id,
+                        )
+                        continue
+                    with self.db.session() as session:
+                        db_node = session.get(FileNode, node.id)
+                        if db_node is not None:
+                            session.delete(db_node)
+                    load[node.account_id] = max(0, load.get(node.account_id, 0) - 1)
+                    removed += 1
+        finally:
+            pool.close()
+
+        # Обновляем уровень репликации файла.
+        if removed:
+            with self.db.session() as session:
+                db_item = session.get(FileItem, file_id)
+                if db_item is not None and db_item.user_id == user_id:
+                    db_item.replication = level
+        log.info(
+            "Понижен уровень репликации файла id=%s до %s, удалено копий: %s",
+            file_id, level, removed,
+        )
+        return removed

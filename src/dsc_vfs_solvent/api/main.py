@@ -22,8 +22,14 @@ _WEB_DIR = Path(__file__).resolve().parent / "web"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    setup_logging(AppSettings.load().log_level)
-    bootstrap(AppSettings.load())
+    settings = AppSettings.load()
+    setup_logging(
+        settings.log_level,
+        log_file=settings.log_file,
+        log_max_bytes=settings.log_max_bytes,
+        log_backup_count=settings.log_backup_count,
+    )
+    bootstrap(settings)
     log.info("dsc-vfs-solvent v%s запущен", __version__)
     yield
 

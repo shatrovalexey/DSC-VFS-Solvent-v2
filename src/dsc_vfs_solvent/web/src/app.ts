@@ -35,17 +35,6 @@ interface FileItem {
   created_at: string;
 }
 
-interface UploadTaskOut {
-  task_id: number;
-  status: "pending" | "running" | "done" | "failed";
-  name: string;
-  replication: string;
-  processed_chunks: number;
-  file_item_id: number | null;
-  error: string;
-  created_at: string;
-}
-
 interface AccountItem {
   id: number;
   driver: string;
@@ -266,7 +255,8 @@ createApp(
         // Прогресс фоновой загрузки (GET /files/tasks/{id})
         uploadStatus: "",
         uploadError: "",
-        _uploadTimer: undefined as ReturnType<typeof setInterval> | undefined,
+        // SSE-поток статуса фоновой загрузки (вместо опроса).
+        _eventSource: null as EventSource | null,
       };
     },
 
@@ -602,7 +592,7 @@ createApp(
           );
           if (accepted && typeof accepted.task_id === "number") {
             this.uploadStatus = "Обработка…";
-            await this.pollUploadStatus(accepted.task_id);
+            await this.streamUploadStatus(accepted.task_id);
           } else {
             this.uploadStatus = "";
             this.toast("Файл загружен");
@@ -617,45 +607,62 @@ createApp(
         }
       },
 
-      // Опрос статуса фоновой загрузки до завершения (done/failed).
-      async pollUploadStatus(taskId: number): Promise<void> {
-        try {
-          this._uploadTimer = setInterval(async () => {
-            try {
-              const task: UploadTaskOut = await this.api(
-                "/files/tasks/" + taskId,
-              );
-              const chunks = task.processed_chunks;
-              this.uploadStatus =
-                task.status === "pending"
-                  ? "Ожидание…"
-                  : task.status === "running"
-                    ? `Обработка… частей обработано: ${chunks}`
-                    : task.status === "done"
-                      ? "Готово"
-                      : "Ошибка";
-              if (task.status === "done" || task.status === "failed") {
-                clearInterval(this._uploadTimer);
-                this._uploadTimer = undefined;
-                this.uploadStatus = "";
-                if (task.status === "failed") {
-                  this.uploadError = task.error || "Ошибка загрузки";
-                  this.toast(this.uploadError, true);
-                } else {
-                  this.toast("Файл загружен");
-                }
-                await this.loadFiles();
-              }
-            } catch (e) {
-              clearInterval(this._uploadTimer);
-              this._uploadTimer = undefined;
-              this.uploadStatus = "";
-              this.toast((e as Error).message, true);
+      // Стрим статуса фоновой загрузки через Server-Sent Events (SSE) —
+      // обновления приходят в реальном времени, без периодического опроса.
+      streamUploadStatus(taskId: number): Promise<void> {
+        const close = () => {
+          if (this._eventSource) {
+            this._eventSource.close();
+            this._eventSource = null;
+          }
+        };
+        return new Promise<void>((resolve) => {
+          const es = new EventSource(
+            `${API}/files/tasks/${taskId}/stream`,
+          );
+          this._eventSource = es;
+          const finish = (status: string, error?: string) => {
+            close();
+            this.uploadStatus = "";
+            if (status === "failed") {
+              this.uploadError = error || "Ошибка загрузки";
+              this.toast(this.uploadError, true);
+            } else {
+              this.uploadError = "";
+              this.toast("Файл загружен");
             }
-          }, 1500);
-        } catch (e) {
-          /* poll start */
-        }
+            this.loadFiles();
+            resolve();
+          };
+          es.onmessage = (ev: MessageEvent) => {
+            let data: any;
+            try {
+              data = JSON.parse(ev.data);
+            } catch (e) {
+              return;
+            }
+            const { status, processed_chunks: chunks } = data || {};
+            this.uploadStatus =
+              status === "pending"
+                ? "Ожидание…"
+                : status === "running"
+                  ? `Обработка… частей обработано: ${chunks || 0}`
+                  : status === "done"
+                    ? "Готово"
+                    : "Ошибка";
+            if (status === "done" || status === "failed") {
+              finish(status, data.error);
+            }
+          };
+          es.onerror = () => {
+            // Событие недоступно — закрываем стрим и разрешаем завершение
+            // (обновление статуса недоступно, но загрузка идёт в фоне).
+            close();
+            this.uploadStatus = "";
+            this.toast("Поток статуса прерван", true);
+            resolve();
+          };
+        });
       },
 
       async download(id: number): Promise<void> {

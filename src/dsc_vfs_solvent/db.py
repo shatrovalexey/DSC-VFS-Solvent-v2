@@ -630,3 +630,20 @@ class Database:
                     UploadTask.user_id == user_id,
                 )
             )
+
+    def count_active_upload_tasks(self, user_id: int) -> int:
+        """Число активных (pending/running) задач загрузки пользователя.
+
+        Используется для ограничения одновременных загрузок на пользователя
+        (см. AppSettings.max_active_uploads_per_user).
+        """
+        with self.session() as s:
+            return int(
+                s.scalar(
+                    select(func.count(UploadTask.id)).where(
+                        UploadTask.user_id == user_id,
+                        UploadTask.status.in_(("pending", "running")),
+                    )
+                )
+                or 0
+            )
