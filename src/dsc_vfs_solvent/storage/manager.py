@@ -33,18 +33,9 @@ from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.models import Account, FileItem, FileNode
-from dsc_vfs_solvent.storage import (
-    FTPDriver,
-    FTPSDriver,
-    IMAPDriver,
-    S3Driver,
-    SFTPDriver,
-    SMBDriver,
-    StorageDriver,
-    StorageError,
-    VKDriver,
-    WebDAVDriver,
-)
+from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.driver_cache import DriverCache
+from dsc_vfs_solvent.storage.factory import build_driver
 
 log = get_logger(__name__)
 
@@ -52,95 +43,6 @@ log = get_logger(__name__)
 # Каждая часть не превышает chunk_size, поэтому пиковое потребление RAM
 # ≈ max_pending * chunk_size, а не размер всего файла.
 MAX_PENDING = 32
-
-# Время жизни кэшированного соединения драйвера (секунды). Драйвер
-# переиспользуется между операциями; по истечении TTL соединение закрывается
-# и пересоздаётся при следующем обращении.
-DRIVER_TTL_SECONDS = 300
-
-
-class DriverCache:
-    """Потокобезопасный кэш авторизованных драйверов хранилищ.
-
-    В отличие от `_DriverPool` живёт на уровне приложения (в `app_state`) и
-    переиспользует соединения между отдельными операциями с файлами, не
-    переподключаясь к каждому хранилищу заново. Драйвер для каждого аккаунта
-    создаётся один раз и держится до истечения TTL или сбоя.
-
-    `get(account)` возвращает (драйвер, блокировка) для аккаунта.
-    `drop(account_id)` закрывает и выбрасывает сломанный драйвер — при
-    следующем `get` он будет создан заново.
-    `close()` закрывает все оставшиеся соединения.
-    """
-
-    def __init__(
-        self, driver_factory, ttl: int = DRIVER_TTL_SECONDS
-    ) -> None:
-        self._driver_factory = driver_factory
-        self._ttl = ttl
-        self._drivers: dict[int, tuple[StorageDriver, float]] = {}
-        self._locks: dict[int, threading.Lock] = {}
-        self._create_lock = threading.Lock()
-
-    def _evict_expired(self) -> None:
-        """Закрыть соединения, у которых истёк TTL.
-
-        Драйвер закрывается, только если его блокировка сейчас не занята
-        (иначе один поток мог бы закрыть соединение, пока другой его
-        использует). Протухший, но используемый драйвер эвиктируется позднее,
-        после освобождения.
-        """
-        now = time.monotonic()
-        for acc_id, (_, ts) in list(self._drivers.items()):
-            if now <= ts:
-                continue
-            lock = self._locks.get(acc_id)
-            if lock is None or not lock.acquire(blocking=False):
-                # Драйвер сейчас используется — пока не трогаем.
-                continue
-            try:
-                driver = self._drivers.pop(acc_id, None)
-                if driver is not None:
-                    self._locks.pop(acc_id, None)
-                    try:
-                        driver[0].finish()
-                    except Exception:  # noqa: BLE001
-                        pass
-            finally:
-                lock.release()
-
-    def get(self, account: Account) -> tuple[StorageDriver, threading.Lock]:
-        with self._create_lock:
-            self._evict_expired()
-            entry = self._drivers.get(account.id)
-            if entry is None:
-                driver = self._driver_factory(account).prepare()
-                self._drivers[account.id] = (
-                    driver,
-                    time.monotonic() + self._ttl,
-                )
-                self._locks[account.id] = threading.Lock()
-            return self._drivers[account.id][0], self._locks[account.id]
-
-    def drop(self, account_id: int) -> None:
-        """Закрыть и удалить драйвер аккаунта после сбоя."""
-        with self._create_lock:
-            entry = self._drivers.pop(account_id, None)
-            self._locks.pop(account_id, None)
-        if entry is not None:
-            try:
-                entry[0].finish()
-            except Exception:  # noqa: BLE001
-                pass
-
-    def close(self) -> None:
-        for entry in self._drivers.values():
-            try:
-                entry[0].finish()
-            except Exception:  # noqa: BLE001
-                pass
-        self._drivers.clear()
-        self._locks.clear()
 
 
 class StorageManager:
@@ -237,27 +139,10 @@ class StorageManager:
 
         Используется, когда фабрика не внедрена из зависимостей (тесты,
         прямое использование). Расшифровать пароль аккаунта нечем — пароль
-        оставляется пустым.
+        оставляется пустым. Выбор класса выполняется единой фабрикой в
+        `storage.factory.build_driver`.
         """
-        if account.driver == "ftp":
-            driver_cls: type[StorageDriver] = FTPDriver
-        elif account.driver == "ftps":
-            driver_cls = FTPSDriver
-        elif account.driver == "sftp":
-            driver_cls = SFTPDriver
-        elif account.driver == "webdav":
-            driver_cls = WebDAVDriver
-        elif account.driver == "s3":
-            driver_cls = S3Driver
-        elif account.driver == "vk":
-            driver_cls = VKDriver
-        elif account.driver == "smb":
-            driver_cls = SMBDriver
-        else:
-            driver_cls = IMAPDriver
-        return driver_cls(
-            account=account, password="", chunk_size=self.chunk_size
-        )
+        return build_driver(account=account, password="", chunk_size=self.chunk_size)
 
     def _encrypt_node_password(self, password: str) -> str:
         """Зашифровать ключ части файла перед записью в БД.
@@ -285,23 +170,7 @@ class StorageManager:
 
     def _driver(self, account: Account) -> StorageDriver:
         password = self._account_password(account)
-        if account.driver == "ftp":
-            driver_cls: type[StorageDriver] = FTPDriver
-        elif account.driver == "ftps":
-            driver_cls = FTPSDriver
-        elif account.driver == "sftp":
-            driver_cls = SFTPDriver
-        elif account.driver == "webdav":
-            driver_cls = WebDAVDriver
-        elif account.driver == "s3":
-            driver_cls = S3Driver
-        elif account.driver == "vk":
-            driver_cls = VKDriver
-        elif account.driver == "smb":
-            driver_cls = SMBDriver
-        else:
-            driver_cls = IMAPDriver
-        return driver_cls(account=account, password=password, chunk_size=self.chunk_size)
+        return build_driver(account=account, password=password, chunk_size=self.chunk_size)
 
     def _enabled_accounts(self, user_id: int) -> list[Account]:
         accounts = [

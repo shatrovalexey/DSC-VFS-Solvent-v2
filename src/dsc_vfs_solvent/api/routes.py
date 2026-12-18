@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import secrets
 from pathlib import Path
 from typing import Annotated
 
@@ -25,7 +24,6 @@ from dsc_vfs_solvent.api.deps import (
     CurrentUserKey,
     SettingsDep,
     _optional_user_key,
-    _make_public_driver_factory,
     app_state,
     build_storage_manager,
     check_auth_rate,
@@ -57,8 +55,6 @@ from dsc_vfs_solvent.api.schemas import (
     SectionOut,
     SettingsOut,
     SettingsUpdate,
-    ShareDownloadOut,
-    ShareOut,
     UploadAccepted,
     UploadTaskOut,
     UserOut,
@@ -66,25 +62,32 @@ from dsc_vfs_solvent.api.schemas import (
 )
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
-from dsc_vfs_solvent.models import Account, FileItem, PublicLink, User
+from dsc_vfs_solvent.models import Account, FileItem, User
 from dsc_vfs_solvent.storage.base import StorageError, StorageDriver
-from dsc_vfs_solvent.storage import (
-    FTPDriver,
-    FTPSDriver,
-    IMAPDriver,
-    S3Driver,
-    SFTPDriver,
-    SMBDriver,
-    VKDriver,
-    WebDAVDriver,
-)
-from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
+from dsc_vfs_solvent.storage.factory import ALL_DRIVERS, build_driver
+from dsc_vfs_solvent.storage.manager import StorageManager
 
 router = APIRouter(prefix="/api", tags=["core"])
 
 _bearer = HTTPBearer(auto_error=False)
 
 log = get_logger(__name__)
+
+
+def _require_file(db: Database, file_id: int, user_id: int) -> FileItem:
+    """Найти файл пользователя или вернуть 404 (единый паттерн).
+
+    DRY: «Файл не найден» повторяется во многих файловых маршрутах.
+    """
+    item = db.file_item(file_id, user_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Файл не найден")
+    return item
+
+
+def _auth_fail(exc: auth.AuthError, status_code: int = 400) -> HTTPException:
+    """Перевести AuthError в HTTPException (единый паттерн обработки)."""
+    return HTTPException(status_code=status_code, detail=str(exc))
 
 
 # -- Аутентификация -------------------------------------------------------
@@ -117,7 +120,7 @@ def register(
         # Токен не выдаём до подтверждения e-mail.
         return AuthResponse(token="", user=UserOut.model_validate(user))
     except auth.AuthError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise _auth_fail(exc) from exc
 
 
 @router.post("/auth/verify", response_model=AuthResponse)
@@ -138,7 +141,7 @@ def verify_email(
         token = auth.generate_token()
         db.create_token(user.id, auth.hash_token(token), ttl=settings.token_ttl_seconds)
     except auth.AuthError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise _auth_fail(exc) from exc
     # Успешное подтверждение — сбрасываем лимит попыток для этого e-mail.
     limiter.reset(mail_key)
     return AuthResponse(token=token, user=UserOut.model_validate(user))
@@ -154,7 +157,7 @@ def change_password(
     try:
         auth.change_password(db, current_user.id, payload.old_password, payload.new_password)
     except auth.AuthError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise _auth_fail(exc) from exc
     return MessageResponse(message="Пароль изменён")
 
 
@@ -230,7 +233,7 @@ def delete_my_account(
         auth.delete_account(db, current_user.id)
         store.drop(current_user.id)
     except auth.AuthError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise _auth_fail(exc) from exc
 
     if failed:
         message = (
@@ -256,7 +259,7 @@ def login(
             db, payload.username, payload.password, token_ttl=settings.token_ttl_seconds
         )
     except auth.AuthError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
+        raise _auth_fail(exc, 401) from exc
     return AuthResponse(token=token, user=UserOut.model_validate(user))
 
 
@@ -530,8 +533,8 @@ def admin_update_settings(
 
 # -- Учётные записи хранилищ ----------------------------------------------
 
-# Все известные драйверы.
-_ALL_DRIVERS = {"ftp", "ftps", "sftp", "imap", "webdav", "s3", "vk", "smb"}
+# Все известные драйверы (единый источник — storage.factory).
+_ALL_DRIVERS = ALL_DRIVERS
 # Обязательные поля по типу драйвера (для создания аккаунта).
 _DRIVER_REQUIRED: dict[str, tuple[str, ...]] = {
     d: ("host", "login") for d in ("ftp", "ftps", "sftp", "imap", "webdav", "s3")
@@ -774,23 +777,7 @@ def _prepare_account_driver(
     вызывает `prepare()`. При неудаче соединения `prepare()` выбрасывает
     `StorageError`. Соединение закрывается до возврата.
     """
-    if account.driver == "ftp":
-        driver_cls: type[StorageDriver] = FTPDriver
-    elif account.driver == "ftps":
-        driver_cls = FTPSDriver
-    elif account.driver == "sftp":
-        driver_cls = SFTPDriver
-    elif account.driver == "webdav":
-        driver_cls = WebDAVDriver
-    elif account.driver == "s3":
-        driver_cls = S3Driver
-    elif account.driver == "vk":
-        driver_cls = VKDriver
-    elif account.driver == "smb":
-        driver_cls = SMBDriver
-    else:
-        driver_cls = IMAPDriver
-    driver = driver_cls(account=account, password=password, chunk_size=settings.chunk_size)
+    driver = build_driver(account=account, password=password, chunk_size=settings.chunk_size)
     try:
         driver.prepare()
     finally:
@@ -1094,10 +1081,7 @@ def get_file(
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
 ) -> FileItem:
-    item = db.file_item(file_id, current_user.id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Файл не найден")
-    return item
+    return _require_file(db, file_id, current_user.id)
 
 
 @router.get("/files/{file_id}/nodes", response_model=list[FileNodeOut])
@@ -1106,9 +1090,7 @@ def get_file_nodes(
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
 ) -> list:
-    item = db.file_item(file_id, current_user.id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Файл не найден")
+    _require_file(db, file_id, current_user.id)
     return db.file_nodes(file_id, current_user.id)
 
 
@@ -1133,208 +1115,6 @@ def download_file(
         # (каждая — в пронумерованный файл), отдаются по порядку
         # и удаляются после отправки.
         yield from manager.fetch_parts_stream(file_id, user_id=current_user.id)
-
-    return StreamingResponse(
-        iterfile(),
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-def _make_share_url(request: Request, token: str) -> str:
-    """Собрать абсолютный URL публичной ссылки из текущего запроса."""
-    base = str(request.base_url).rstrip("/")
-    return f"{base}/api/share/{token}"
-
-
-def _build_account_passwords_cipher(
-    db: Database, file_id: int, user_id: int, user_key: str, master_key: str
-) -> str:
-    """Собрать и зашифровать снимок паролей аккаунтов файла.
-
-    Для каждой части файла нужен пароль её аккаунта при скачивании.
-    Анонимный запрос по ссылке не имеет user_key, поэтому пароли
-    расшифровываются сейчас ключом владельца и шифруются серверным
-    master-ключом в JSON, сохраняемый в ссылке.
-
-    Возвращает JSON-строку {account_id: cipher_b64}, зашифрованную
-    master_key. Если у файла нет частей — пустая строка.
-    """
-    accounts: dict[int, str] = {}
-    for node in db.file_nodes(file_id, user_id):
-        if node.account_id in accounts:
-            continue
-        account = db.account(node.account_id, user_id)
-        if account is None or not account.password_cipher:
-            # Аккаунт без пароля (или исчез) — пропускаем, пароль не нужен.
-            accounts[node.account_id] = ""
-            continue
-        password = crypto.decrypt_account_password(
-            account.password_cipher, user_key
-        )
-        accounts[node.account_id] = password
-    if not accounts:
-        return ""
-    payload = json.dumps(accounts).encode("utf-8")
-    return crypto.encrypt_gcm(payload, master_key)
-
-
-def _public_passwords_from_cipher(cipher: str, master_key: str) -> dict[int, str]:
-    """Расшифровать снимок паролей аккаунтов ссылки.
-
-    Возвращает словарь account_id → расшифрованный пароль.
-    """
-    if not cipher:
-        return {}
-    decrypted = crypto.decrypt_gcm(cipher.encode("utf-8"), master_key)
-    raw = json.loads(decrypted.decode("utf-8"))
-    return {int(k): str(v) for k, v in raw.items()}
-
-
-@router.post("/files/{file_id}/share", response_model=ShareOut)
-def create_share(
-    file_id: int,
-    request: Request,
-    current_user: CurrentUser,
-    user_key: CurrentUserKey,
-    db: Annotated[Database, Depends(get_db)],
-    settings: SettingsDep,
-) -> ShareOut:
-    """Создать публичную ссылку на скачивание файла (без авторизации).
-
-    Ссылка бессрочная; отзывается владельцем (`DELETE /shares/{link_id}`).
-    Пароли аккаунтов частей фиксируются зашифрованными серверным ключом,
-    чтобы файл можно было скачать без ключа владельца.
-    """
-    item = db.file_item(file_id, current_user.id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Файл не найден")
-    if not db.file_nodes(file_id, current_user.id):
-        raise HTTPException(status_code=400, detail="У файла нет частей — ссылка невозможна")
-
-    token = secrets.token_urlsafe(16)
-    snapshot = _build_account_passwords_cipher(
-        db, file_id, current_user.id, user_key, settings.master_key
-    )
-    link = db.create_public_link(
-        user_id=current_user.id,
-        file_id=file_id,
-        token=token,
-        account_passwords_cipher=snapshot,
-    )
-    return ShareOut(
-        id=link.id,
-        file_id=file_id,
-        token=token,
-        name=item.name,
-        url=_make_share_url(request, token),
-        disabled=False,
-        created_at=link.created_at,
-    )
-
-
-@router.get("/shares", response_model=list[ShareOut])
-def list_shares(
-    request: Request,
-    current_user: CurrentUser,
-    db: Annotated[Database, Depends(get_db)],
-) -> list[ShareOut]:
-    """Все публичные ссылки пользователя."""
-    out: list[ShareOut] = []
-    for link in db.list_public_links(current_user.id):
-        item = db.file_item(link.file_id, current_user.id)
-        out.append(ShareOut(
-            id=link.id,
-            file_id=link.file_id,
-            token=link.token,
-            name=item.name if item else "",
-            url=_make_share_url(request, link.token),
-            disabled=link.disabled,
-            created_at=link.created_at,
-        ))
-    return out
-
-
-@router.delete("/shares/{link_id}", response_model=MessageResponse)
-def revoke_share(
-    link_id: int,
-    current_user: CurrentUser,
-    db: Annotated[Database, Depends(get_db)],
-) -> MessageResponse:
-    """Отозвать публичную ссылку. Повторная активация невозможна."""
-    if not db.revoke_public_link(link_id, current_user.id):
-        raise HTTPException(status_code=404, detail="Ссылка не найдена")
-    return MessageResponse(message="Ссылка отозвана")
-
-
-@router.get("/shares/{link_id}/downloads", response_model=list[ShareDownloadOut])
-def list_share_downloads(
-    link_id: int,
-    current_user: CurrentUser,
-    db: Annotated[Database, Depends(get_db)],
-) -> list:
-    """Журнал скачиваний по публичной ссылке (виден только владельцу).
-
-    Возвращает записи: IP, User-Agent, Referer и время каждого скачивания.
-    """
-    if db.public_link_owned(link_id, current_user.id) is None:
-        raise HTTPException(status_code=404, detail="Ссылка не найдена")
-    return db.list_share_downloads(link_id, current_user.id)
-
-
-@router.get("/share/{token}")
-def download_via_share(
-    token: str,
-    request: Request,
-    db: Annotated[Database, Depends(get_db)],
-    settings: SettingsDep,
-) -> StreamingResponse:
-    """Скачать файл по публичной ссылке (без авторизации).
-
-    Токен является «паролем» ссылки. Отозванные ссылки не действуют.
-    Каждое скачивание фиксируется в журнале (IP и заголовки запроса),
-    доступном владельцу ссылки.
-    """
-    link = db.public_link_by_token(token)
-    if link is None:
-        raise HTTPException(status_code=404, detail="Ссылка не найдена или отозвана")
-    item = db.file_item(link.file_id, link.user_id)
-    if item is None or not db.file_nodes(link.file_id, link.user_id):
-        raise HTTPException(status_code=404, detail="Файл не найден")
-
-    # Собираем обезличенную информацию о запросе для журнала: IP и заголовки.
-    forwarded = request.headers.get("x-forwarded-for")
-    ip = forwarded.split(",")[0].strip() if forwarded else ""
-    if not ip and request.client is not None:
-        ip = request.client.host or ""
-    user_agent = request.headers.get("user-agent", "")
-    referer = request.headers.get("referer", "")
-    try:
-        db.record_share_download(
-            link_id=link.id,
-            user_id=link.user_id,
-            ip=ip[:64],
-            user_agent=user_agent,
-            referer=referer[:2048],
-        )
-    except Exception:  # noqa: BLE001 — журнал не должен ломать скачивание.
-        log.exception("Не удалось записать журнал скачивания по ссылке %s", token)
-
-    passwords = _public_passwords_from_cipher(
-        link.account_passwords_cipher, settings.master_key
-    )
-    factory = _make_public_driver_factory(settings, passwords)
-    manager = StorageManager(
-        db=db,
-        chunk_size=settings.chunk_size,
-        driver_factory=factory,
-        driver_cache=DriverCache(factory),
-        master_key=settings.master_key,
-    )
-    filename = Path(item.name).name
-
-    def iterfile():
-        yield from manager.fetch_parts_stream(link.file_id, user_id=link.user_id)
 
     return StreamingResponse(
         iterfile(),

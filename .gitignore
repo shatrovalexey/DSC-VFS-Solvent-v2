@@ -30,6 +30,9 @@ data/
 *.db-journal
 *.gz
 
+# Локальная конфигурация приложения (секреты БД и т.п.) — не коммитится
+config/settings.json
+
 # IDE
 .idea/
 .vscode/

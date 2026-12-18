@@ -128,7 +128,7 @@ docs/
     openapi.yaml                # OpenAPI 3.1 спецификация REST API
     postman_collection.json     # коллекция Postman
 src/dsc_vfs_solvent/
-    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.10.0)
+    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.14.0)
     auth.py                     # регистрация, вход, токены, админ-проверка
     crypto.py                   # AES-256-CFB/GCM, PBKDF2, Argon2id-пароли, RSA-OAEP, master-ключи
     db.py                       # SQLAlchemy 2.0 (PostgreSQL), фильтрация по user_id, транзакции
@@ -141,13 +141,17 @@ src/dsc_vfs_solvent/
     py.typed
     api/
         __init__.py
-        main.py                 # FastAPI app + lifespan + static web
+        main.py                 # FastAPI app + lifespan + static web (+ включение shares_router)
         deps.py                 # DI: db, storage manager, CurrentUser, фабрика драйверов
-        routes.py               # эндпоинты
+        routes.py               # эндпоинты auth/admin/accounts/files (+ хелперы _require_file/_auth_fail)
+        shares_routes.py        # эндпоинты публичных ссылок и их журнала (SRP)
         schemas.py              # Pydantic-схемы
     storage/
         __init__.py             # экспорт драйверов
         base.py                 # StorageDriver (ABC) + StorageError
+        factory.py              # единая фабрика драйверов (DRIVER_CLASSES, build_driver) — OCP
+        driver_cache.py         # DriverCache — потокобезопасный кэш соединений (TTL) — SRP
+        manager.py              # StorageManager: store/fetch/purge/replicate/migrate
         ftp.py                  # FTPDriver
         ftps.py                 # FTPSDriver (explicit TLS, ftplib.FTP_TLS)
         sftp.py                 # SFTPDriver (paramiko)
@@ -155,7 +159,6 @@ src/dsc_vfs_solvent/
         webdav.py               # WebDAVDriver (HTTPS, urllib, Basic Auth)
         s3.py                   # S3Driver (S3/SigV4, urllib, B2/R2/AWS)
         vk.py                   # VKDriver (VK «Документы», urllib, экспериментальный)
-        manager.py              # StorageManager: store/fetch/purge/migrate
     web/
         index.html              # веб-интерфейс (HTML5, семантическая разметка)
         guide.html              # руководство пользователя (доступно по /guide)
@@ -539,9 +542,28 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.13.0.
+Версия проекта: 2.14.0.
 
 ## История версий
+
+* **v2.14.0** — рефакторинг по DRY/SOLID (без изменения API):
+  * **`storage/factory.py` (новый)** — единая фабрика драйверов: реестр
+    `DRIVER_CLASSES` и `build_driver(account, password, chunk_size)`. Устранил
+    тройной дубль выбора класса (был в deps.py `_build_driver`, manager.py
+    `_build_driver`/`_driver`, routes.py `_prepare_account_driver`). OCP: новый
+    драйвер — одна правка в реестре.
+  * **`api/shares_routes.py` (новый)** — маршруты публичных ссылок (`/files/{id}/share`,
+    `/shares`, `/share/{token}`, журнал) перенесены из routes.py (SRP); включаются
+    в main.py отдельно (`app.include_router(shares_router)`).
+  * **`storage/driver_cache.py` (новый)** — `DriverCache` + `DRIVER_TTL_SECONDS`
+    вынесены из manager.py (SRP: управление соединениями отделено от логики
+    хранения).
+  * **Хелперы в routes.py** — `_require_file(db, file_id, user_id)` (404
+    «Файл не найден»), `_auth_fail(exc, status)` (AuthError → HTTPException) —
+    применены в файловых/auth маршрутах (DRY).
+  * Поведение и API не изменились: все маршруты и схемы прежние (сверка openapi
+    не выявила расхождений).
+  Версия — 2.14.0.
 
 * **v2.13.0** — журнал скачиваний по публичным ссылкам:
   * **Модель `ShareDownload`** — `share_downloads`: link_id, user_id (владелец),

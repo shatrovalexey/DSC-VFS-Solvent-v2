@@ -19,18 +19,8 @@ from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
 from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.models import Account, User
 from dsc_vfs_solvent.settings import AppSettings
-from dsc_vfs_solvent.storage import (
-    FTPDriver,
-    FTPSDriver,
-    IMAPDriver,
-    S3Driver,
-    SFTPDriver,
-    SMBDriver,
-    StorageDriver,
-    VKDriver,
-    WebDAVDriver,
-)
-from dsc_vfs_solvent.storage.base import StorageError
+from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.factory import build_driver
 from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
 
 _bearer = HTTPBearer(auto_error=False)
@@ -75,37 +65,6 @@ def _optional_user_key(
     return None
 
 
-def _build_driver(
-    account: Account, password: str, chunk_size: int
-) -> StorageDriver:
-    """Собрать экземпляр драйвера хранилища для аккаунта.
-
-    Выделено в отдельную функцию, чтобы одна и та же логика подбора драйвера
-    использовалась и в авторизованной фабрике (пароль расшифровывается
-    ключом пользователя), и в фабрике публичного скачивания (пароль берётся
-    из переданного словаря).
-    """
-    if account.driver == "ftp":
-        driver_cls: type[StorageDriver] = FTPDriver
-    elif account.driver == "ftps":
-        driver_cls = FTPSDriver
-    elif account.driver == "sftp":
-        driver_cls = SFTPDriver
-    elif account.driver == "webdav":
-        driver_cls = WebDAVDriver
-    elif account.driver == "s3":
-        driver_cls = S3Driver
-    elif account.driver == "vk":
-        driver_cls = VKDriver
-    elif account.driver == "smb":
-        driver_cls = SMBDriver
-    else:
-        driver_cls = IMAPDriver
-    return driver_cls(
-        account=account, password=password, chunk_size=chunk_size
-    )
-
-
 def _make_driver_factory(
     settings: AppSettings, user_key: str | None
 ) -> Callable[[Account], StorageDriver]:
@@ -126,7 +85,7 @@ def _make_driver_factory(
             password = crypto.decrypt_account_password(
                 account.password_cipher, user_key
             )
-        return _build_driver(account, password, settings.chunk_size)
+        return build_driver(account, password, settings.chunk_size)
 
     return factory
 
@@ -144,7 +103,7 @@ def _make_public_driver_factory(
 
     def factory(account: Account) -> StorageDriver:
         password = passwords.get(account.id, "")
-        return _build_driver(account, password, settings.chunk_size)
+        return build_driver(account, password, settings.chunk_size)
 
     return factory
 
