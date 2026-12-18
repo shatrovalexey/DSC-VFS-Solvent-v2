@@ -80,7 +80,7 @@ _bearer = HTTPBearer(auto_error=False)
 log = get_logger(__name__)
 
 
-def _require_file(db: Database, file_id: int, user_id: int) -> FileItem:
+def _require_file(db: Database, file_id: str, user_id: int) -> FileItem:
     """Найти файл пользователя или вернуть 404 (единый паттерн).
 
     DRY: «Файл не найден» повторяется во многих файловых маршрутах.
@@ -1193,7 +1193,7 @@ def bulk_replicate_files(
 
 @router.get("/files/{file_id}", response_model=FileOut)
 def get_file(
-    file_id: int,
+    file_id: str,
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
 ) -> FileItem:
@@ -1202,7 +1202,7 @@ def get_file(
 
 @router.get("/files/{file_id}/nodes", response_model=list[FileNodeOut])
 def get_file_nodes(
-    file_id: int,
+    file_id: str,
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
 ) -> list:
@@ -1212,7 +1212,7 @@ def get_file_nodes(
 
 @router.get("/files/{file_id}/download")
 def download_file(
-    file_id: int,
+    file_id: str,
     current_user: CurrentUser,
     manager: Annotated[StorageManager, Depends(get_storage_manager)],
     db: Annotated[Database, Depends(get_db)],
@@ -1241,7 +1241,7 @@ def download_file(
 
 @router.delete("/files/{file_id}", response_model=MessageResponse)
 def delete_file(
-    file_id: int,
+    file_id: str,
     current_user: CurrentUser,
     manager: Annotated[StorageManager, Depends(get_storage_manager)],
 ) -> MessageResponse:
@@ -1254,7 +1254,7 @@ def delete_file(
 
 @router.post("/files/{file_id}/replicate", response_model=MessageResponse)
 def replicate_file(
-    file_id: int,
+    file_id: str,
     current_user: CurrentUser,
     manager: Annotated[StorageManager, Depends(get_storage_manager)],
     db: Annotated[Database, Depends(get_db)],

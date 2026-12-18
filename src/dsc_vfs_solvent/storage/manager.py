@@ -321,7 +321,7 @@ class StorageManager:
         chunk: bytes,
         accounts: list[Account],
         position: int,
-        file_id: int,
+        file_id: str,
         pool,
         replication: str = "low",
     ) -> int:
@@ -387,7 +387,7 @@ class StorageManager:
         chunk: bytes,
         account: Account,
         position: int,
-        file_id: int,
+        file_id: str,
         pool,
     ) -> int:
         """Одна попытка: зашифровать и сохранить часть в указанный аккаунт.
@@ -433,7 +433,7 @@ class StorageManager:
             raise
         return position
 
-    def _cleanup_failed_store(self, file_id: int, user_id: int) -> None:
+    def _cleanup_failed_store(self, file_id: str, user_id: int) -> None:
         """Best-effort очистка при неудачном сохранении: удалить remote-части и FileItem."""
         try:
             nodes = self.db.file_nodes(file_id, user_id)
@@ -459,7 +459,7 @@ class StorageManager:
     # -- Чтение (потоковое, многопоточное) ---------------------------------
 
     def fetch_parts_stream(
-        self, file_id: int, user_id: int
+        self, file_id: str, user_id: int
     ) -> Iterator[bytes]:
         """Потоково отдать части файла по порядку.
 
@@ -620,7 +620,7 @@ class StorageManager:
 
     # -- Удаление ---------------------------------------------------------
 
-    def purge(self, file_id: int, user_id: int) -> None:
+    def purge(self, file_id: str, user_id: int) -> None:
         item = self.db.file_item(file_id, user_id)
         if item is None:
             raise StorageError(f"Файл не найден: id={file_id}")
@@ -776,7 +776,7 @@ class StorageManager:
 
     # -- Повышение уровня репликации --------------------------------------
 
-    def replicate_file(self, file_id: int, user_id: int, level: str) -> int:
+    def replicate_file(self, file_id: str, user_id: int, level: str) -> int:
         """Повысить уровень репликации существующего файла (добавить копии).
 
         Для каждой части файла сравнивается желаемое число копий для нового
@@ -903,7 +903,7 @@ class StorageManager:
 
     # -- Понижение уровня репликации --------------------------------------
 
-    def dereplicate_file(self, file_id: int, user_id: int, level: str) -> int:
+    def dereplicate_file(self, file_id: str, user_id: int, level: str) -> int:
         """Понизить уровень репликации существующего файла (убрать лишние копии).
 
         Для каждой части файла число реплик сокращается до желаемого для

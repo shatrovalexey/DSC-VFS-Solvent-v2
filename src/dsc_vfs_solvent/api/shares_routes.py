@@ -46,7 +46,7 @@ def _make_share_url(request: Request, token: str) -> str:
 
 
 def _build_account_passwords_cipher(
-    db: Database, file_id: int, user_id: int, user_key: str, master_key: str
+    db: Database, file_id: str, user_id: int, user_key: str, master_key: str
 ) -> str:
     """Собрать и зашифровать снимок паролей аккаунтов файла.
 
@@ -95,7 +95,7 @@ def _public_passwords_from_cipher(cipher: str, master_key: str) -> dict[int, str
 
 @router.post("/files/{file_id}/share", response_model=ShareOut)
 def create_share(
-    file_id: int,
+    file_id: str,
     request: Request,
     current_user: CurrentUser,
     user_key: CurrentUserKey,

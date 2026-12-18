@@ -701,7 +701,7 @@ class Database:
             return parent_id
 
     def set_file_folder_by_path(
-        self, user_id: int, file_id: int, path: str
+        self, user_id: int, file_id: str, path: str
     ) -> None:
         """Назначить файлу папку по пути (создаёт недостающие, sync-путь)."""
         folder_id = self.ensure_folder_by_path(user_id, path)
@@ -716,11 +716,11 @@ class Database:
                 .values(folder=path_norm, folder_id=folder_id)
             )
 
-    def file_item(self, file_id: int, user_id: int) -> FileItem | None:
+    def file_item(self, file_id: str, user_id: int) -> FileItem | None:
         return self._get_owned(FileItem, file_id, user_id)
 
     def get_file_with_nodes(
-        self, file_id: int, user_id: int
+        self, file_id: str, user_id: int
     ) -> tuple[FileItem | None, list[FileNode]]:
         """Прочитать файл и все его части в одной транзакции.
 
@@ -744,7 +744,7 @@ class Database:
             )
             return item, list(s.scalars(stmt))
 
-    def file_nodes(self, file_item_id: int, user_id: int) -> list[FileNode]:
+    def file_nodes(self, file_item_id: str, user_id: int) -> list[FileNode]:
         """Части файла, принадлежащего пользователю (через владельца FileItem)."""
         _, nodes = self.get_file_with_nodes(file_item_id, user_id)
         return nodes
@@ -863,7 +863,7 @@ class Database:
         *,
         status: str | None = None,
         processed_chunks: int | None = None,
-        file_item_id: int | None = None,
+        file_item_id: str | None = None,
         error: str | None = None,
     ) -> None:
         """Обновить задачу загрузки пользователя."""
@@ -917,7 +917,7 @@ class Database:
     def create_public_link(
         self,
         user_id: int,
-        file_id: int,
+        file_id: str,
         token: str,
         account_passwords_cipher: str = "",
     ) -> PublicLink:

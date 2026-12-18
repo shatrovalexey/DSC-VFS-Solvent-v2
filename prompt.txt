@@ -129,7 +129,7 @@ docs/
     openapi.yaml                # OpenAPI 3.1 спецификация REST API
     postman_collection.json     # коллекция Postman
 src/dsc_vfs_solvent/
-    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.17.0)
+    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.18.0)
     auth.py                     # регистрация, вход, токены, админ-проверка
     crypto.py                   # AES-256-CFB/GCM, PBKDF2, Argon2id-пароли, RSA-OAEP, master-ключи
     db.py                       # SQLAlchemy 2.0 (PostgreSQL), фильтрация по user_id, транзакции
@@ -543,9 +543,18 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.17.0.
+Версия проекта: 2.18.0.
 
 ## История версий
+
+* **v2.18.0** — непредсказуемый идентификатор файла:
+  * `file_items.id` — `UUID4` (String 36) вместо `Integer` автоинкремента.
+  * миграция `0009_files_uid`: перенос существующих файлов на UUID (связи
+    `file_nodes.file_item_id` CASCADE, `public_links.file_id` CASCADE,
+    `upload_tasks.file_item_id` SET NULL сохранены через временную таблицу);
+  * API (schemas/routes/db), `shares_routes.py`, `storage/manager.py` и
+    веб-интерфейс — файлы по UUID id.
+  Версия — 2.18.0.
 
 * **v2.17.0** — непредсказуемый идентификатор папки:
   * `folders.id` — `UUID4` (String 36) вместо `Integer` автоинкремента;

@@ -28,7 +28,7 @@ interface AuthResponse {
 }
 
 interface FileItem {
-  id: number;
+  id: string;
   name: string;
   size: number;
   replication: string;
@@ -38,7 +38,7 @@ interface FileItem {
 }
 
 interface FolderItem {
-  id: number;
+  id: string;
   parent_id: string | null;
   name: string;
   path: string;
@@ -47,7 +47,7 @@ interface FolderItem {
 
 interface ShareLink {
   id: number;
-  file_id: number;
+  file_id: string;
   token: string;
   name: string;
   url: string;
@@ -273,7 +273,7 @@ createApp(
         folders: [] as string[],
         folderTree: [] as FolderItem[],
         newFolderName: "",
-        selectedIds: [] as number[],
+        selectedIds: [] as string[],
         // Публичная ссылка, показываемая в модале (null — закрыт).
         share: null as ShareLink | null,
         // Журнал скачиваний по открытой ссылке.
@@ -782,7 +782,7 @@ createApp(
         });
       },
 
-      async download(id: number): Promise<void> {
+      async download(id: string): Promise<void> {
         try {
           const res = await fetch(`${API}/files/${id}/download`, {
             headers: { Authorization: "Bearer " + this.token },
@@ -799,7 +799,7 @@ createApp(
         }
       },
 
-      async removeFile(id: number): Promise<void> {
+      async removeFile(id: string): Promise<void> {
         try {
           await this.api("/files/" + id, { method: "DELETE" });
           this.toast("Файл удалён");
@@ -809,7 +809,7 @@ createApp(
         }
       },
 
-      async replicateFile(id: number): Promise<void> {
+      async replicateFile(id: string): Promise<void> {
         const sel = window.prompt("Уровень репликации (low/medium/high):", "high");
         if (sel === null) return;
         const level = sel.trim().toLowerCase();
@@ -830,7 +830,7 @@ createApp(
       },
 
       // -- Публичные ссылки -------------------------------------------------
-      async shareFile(id: number): Promise<void> {
+      async shareFile(id: string): Promise<void> {
         try {
           const link = await this.api("/files/" + id + "/share", { method: "POST" });
           this.share = link as ShareLink;
@@ -876,7 +876,7 @@ createApp(
       },
 
       // -- Пакетные операции ----------------------------------------------
-      toggleSelect(id: number): void {
+      toggleSelect(id: string): void {
         const idx = this.selectedIds.indexOf(id);
         if (idx >= 0) this.selectedIds.splice(idx, 1);
         else this.selectedIds.push(id);

@@ -34,10 +34,20 @@ def test_bulk_delete_uses_storage(client, verified_token, stub_storage):
     resp = client.post(
         "/api/files/bulk-delete",
         headers={"Authorization": f"Bearer {verified_token}"},
-        json={"file_ids": [1, 2, 3]},
+        json={
+            "file_ids": [
+                "11111111-1111-4111-8111-111111111111",
+                "22222222-2222-4222-8222-222222222222",
+                "33333333-3333-4333-8333-333333333333",
+            ]
+        },
     )
     assert resp.status_code == 200, resp.text
-    assert stub_storage.purged == [1, 2, 3]
+    assert stub_storage.purged == [
+        "11111111-1111-4111-8111-111111111111",
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+    ]
 
 
 def test_upload_requires_filename(client, verified_token):

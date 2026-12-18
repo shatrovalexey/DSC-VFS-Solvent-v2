@@ -250,8 +250,9 @@ class FileItem(Base):
 
     __tablename__ = "file_items"
 
-    # Первичный ключ записи файла.
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Первичный ключ записи файла — непредсказуемый UUID4 (не раскрывает
+    # счётчик и не позволяет перебор по идентификатору).
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=default_uid)
     # Владелец файла; при удалении пользователя файлы удаляются каскадно.
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
@@ -303,7 +304,7 @@ class FileNode(Base):
     # Первичный ключ записи части.
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # Файл, к которому относится часть; при удалении файла части удаляются каскадно.
-    file_item_id: Mapped[int] = mapped_column(
+    file_item_id: Mapped[str] = mapped_column(
         ForeignKey("file_items.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Аккаунт, где физически хранится часть; запрещено удалять аккаунт с частями.
@@ -353,7 +354,7 @@ class UploadTask(Base):
         String(16), default="pending", nullable=False, index=True
     )
     # Итоговый файл (заполняется при status=done).
-    file_item_id: Mapped[int | None] = mapped_column(
+    file_item_id: Mapped[str | None] = mapped_column(
         ForeignKey("file_items.id", ondelete="SET NULL"), nullable=True
     )
     # Число уже сохранённых частей (прогресс).
@@ -396,7 +397,7 @@ class PublicLink(Base):
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Файл, на который ведёт ссылка; при удалении файла — каскад.
-    file_id: Mapped[int] = mapped_column(
+    file_id: Mapped[str] = mapped_column(
         ForeignKey("file_items.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Секретный токен ссылки (уникален). Хранится в открытом виде — сам по себе

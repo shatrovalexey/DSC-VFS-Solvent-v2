@@ -106,7 +106,7 @@ class AccountOut(BaseModel):
 class FileOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
+    id: str
     name: str
     size: int
     checksum: str
@@ -151,7 +151,7 @@ class FileNodeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    file_item_id: int
+    file_item_id: str
     account_id: int
     remote_id: str
     position: int
@@ -167,7 +167,7 @@ class UploadAccepted(BaseModel):
 class BulkFilesRequest(BaseModel):
     """Тело пакетной операции: список идентификаторов файлов."""
 
-    file_ids: list[int] = Field(default_factory=list, description="Список ID файлов")
+    file_ids: list[str] = Field(default_factory=list, description="Список ID файлов")
 
 
 class BulkReplicateRequest(BulkFilesRequest):
@@ -194,7 +194,7 @@ class UploadTaskOut(BaseModel):
     name: str
     replication: str = "low"
     processed_chunks: int = 0
-    file_item_id: int | None = None
+    file_item_id: str | None = None
     error: str = ""
     created_at: dt.datetime
 
@@ -271,7 +271,7 @@ class ShareOut(BaseModel):
     """Публичная ссылка на скачивание файла (ответ для владельца)."""
 
     id: int
-    file_id: int
+    file_id: str
     token: str
     name: str = ""
     url: str = ""

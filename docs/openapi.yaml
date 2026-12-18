@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
   description: REST API клиента децентрализованного хранения данных
-  version: 2.17.0
+  version: 2.18.0
 paths:
   /api/auth/register:
     post:
@@ -1006,7 +1006,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       responses:
         '200':
@@ -1033,7 +1033,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       - name: x-vfs-key
         in: header
@@ -1069,7 +1069,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       responses:
         '200':
@@ -1100,7 +1100,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       - name: x-vfs-key
         in: header
@@ -1143,7 +1143,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       - name: level
         in: query
@@ -1196,7 +1196,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       - name: x-vfs-key
         in: header
@@ -1492,7 +1492,7 @@ components:
       properties:
         file_ids:
           items:
-            type: integer
+            type: string
           type: array
           title: File Ids
           description: Список ID файлов
@@ -1503,7 +1503,7 @@ components:
       properties:
         file_ids:
           items:
-            type: integer
+            type: string
           type: array
           title: File Ids
           description: Список ID файлов
@@ -1564,7 +1564,7 @@ components:
           type: integer
           title: Id
         file_item_id:
-          type: integer
+          type: string
           title: File Item Id
         account_id:
           type: integer
@@ -1586,7 +1586,7 @@ components:
     FileOut:
       properties:
         id:
-          type: integer
+          type: string
           title: Id
         name:
           type: string
@@ -1935,7 +1935,7 @@ components:
           type: integer
           title: Id
         file_id:
-          type: integer
+          type: string
           title: File Id
         token:
           type: string
@@ -1999,7 +1999,7 @@ components:
           default: 0
         file_item_id:
           anyOf:
-          - type: integer
+          - type: string
           - type: 'null'
           title: File Item Id
         error:
