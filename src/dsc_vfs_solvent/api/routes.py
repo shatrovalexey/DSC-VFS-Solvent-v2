@@ -57,6 +57,7 @@ from dsc_vfs_solvent.api.schemas import (
     SectionOut,
     SettingsOut,
     SettingsUpdate,
+    ShareDownloadOut,
     ShareOut,
     UploadAccepted,
     UploadTaskOut,
@@ -1266,15 +1267,33 @@ def revoke_share(
     return MessageResponse(message="Ссылка отозвана")
 
 
+@router.get("/shares/{link_id}/downloads", response_model=list[ShareDownloadOut])
+def list_share_downloads(
+    link_id: int,
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> list:
+    """Журнал скачиваний по публичной ссылке (виден только владельцу).
+
+    Возвращает записи: IP, User-Agent, Referer и время каждого скачивания.
+    """
+    if db.public_link_owned(link_id, current_user.id) is None:
+        raise HTTPException(status_code=404, detail="Ссылка не найдена")
+    return db.list_share_downloads(link_id, current_user.id)
+
+
 @router.get("/share/{token}")
 def download_via_share(
     token: str,
+    request: Request,
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
 ) -> StreamingResponse:
     """Скачать файл по публичной ссылке (без авторизации).
 
     Токен является «паролем» ссылки. Отозванные ссылки не действуют.
+    Каждое скачивание фиксируется в журнале (IP и заголовки запроса),
+    доступном владельцу ссылки.
     """
     link = db.public_link_by_token(token)
     if link is None:
@@ -1282,6 +1301,24 @@ def download_via_share(
     item = db.file_item(link.file_id, link.user_id)
     if item is None or not db.file_nodes(link.file_id, link.user_id):
         raise HTTPException(status_code=404, detail="Файл не найден")
+
+    # Собираем обезличенную информацию о запросе для журнала: IP и заголовки.
+    forwarded = request.headers.get("x-forwarded-for")
+    ip = forwarded.split(",")[0].strip() if forwarded else ""
+    if not ip and request.client is not None:
+        ip = request.client.host or ""
+    user_agent = request.headers.get("user-agent", "")
+    referer = request.headers.get("referer", "")
+    try:
+        db.record_share_download(
+            link_id=link.id,
+            user_id=link.user_id,
+            ip=ip[:64],
+            user_agent=user_agent,
+            referer=referer[:2048],
+        )
+    except Exception:  # noqa: BLE001 — журнал не должен ломать скачивание.
+        log.exception("Не удалось записать журнал скачивания по ссылке %s", token)
 
     passwords = _public_passwords_from_cipher(
         link.account_passwords_cipher, settings.master_key

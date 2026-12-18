@@ -13,7 +13,7 @@ info:
     требуют заголовок `Authorization: Bearer <token>`.
 
     '
-  version: 2.12.0
+  version: 2.13.0
 paths:
   /api/auth/register:
     post:
@@ -1080,6 +1080,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/shares/{link_id}/downloads:
+    get:
+      tags:
+      - core
+      summary: List Share Downloads
+      description: 'Журнал скачиваний по публичной ссылке (виден только владельцу).
+
+
+        Возвращает записи: IP, User-Agent, Referer и время каждого скачивания.'
+      operationId: list_share_downloads_api_shares__link_id__downloads_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: link_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Link Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ShareDownloadOut'
+                title: Response List Share Downloads Api Shares  Link Id  Downloads Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/share/{token}:
     get:
       tags:
@@ -1088,7 +1123,11 @@ paths:
       description: 'Скачать файл по публичной ссылке (без авторизации).
 
 
-        Токен является «паролем» ссылки. Отозванные ссылки не действуют.'
+        Токен является «паролем» ссылки. Отозванные ссылки не действуют.
+
+        Каждое скачивание фиксируется в журнале (IP и заголовки запроса),
+
+        доступном владельцу ссылки.'
       operationId: download_via_share_api_share__token__get
       parameters:
       - name: token
@@ -1646,6 +1685,33 @@ components:
         Все поля опциональны: применяются только переданные. Валидация значений
 
         (диапазоны) наследуется от AppSettings через Field.'
+    ShareDownloadOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        ip:
+          type: string
+          title: Ip
+          default: ''
+        user_agent:
+          type: string
+          title: User Agent
+          default: ''
+        referer:
+          type: string
+          title: Referer
+          default: ''
+        downloaded_at:
+          type: string
+          format: date-time
+          title: Downloaded At
+      type: object
+      required:
+      - id
+      - downloaded_at
+      title: ShareDownloadOut
+      description: Запись журнала скачиваний по публичной ссылке.
     ShareOut:
       properties:
         id:

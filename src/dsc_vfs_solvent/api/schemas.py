@@ -239,3 +239,15 @@ class ShareOut(BaseModel):
     url: str = ""
     disabled: bool = False
     created_at: dt.datetime
+
+
+class ShareDownloadOut(BaseModel):
+    """Запись журнала скачиваний по публичной ссылке."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ip: str = ""
+    user_agent: str = ""
+    referer: str = ""
+    downloaded_at: dt.datetime

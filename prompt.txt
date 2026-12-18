@@ -367,6 +367,7 @@ S3 (path — имя бакета) и VK (path — group_id) не использ�
 | POST | `/api/files/{id}/share` | Создать публичную ссылку на скачивание файла (бессрочную): токен + снимок паролей аккаунтов, зашифрованный master_key |
 | GET | `/api/shares` | Список своих публичных ссылок (ShareOut) |
 | DELETE | `/api/shares/{link_id}` | Отозвать публичную ссылку (disabled=True, необратимо) |
+| GET | `/api/shares/{link_id}/downloads` | Журнал скачиваний по ссылке (только владелец): IP, User-Agent, Referer, время (ShareDownloadOut) |
 | GET | `/api/share/{token}` | Скачать файл по публичной ссылке **без авторизации** (fetch_parts_stream владельца через фабрику `_make_public_driver_factory`) |
 
 Учётные записи хранилищ (создание/обновление) валидируются на бэкенде
@@ -538,9 +539,23 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.12.0.
+Версия проекта: 2.13.0.
 
 ## История версий
+
+* **v2.13.0** — журнал скачиваний по публичным ссылкам:
+  * **Модель `ShareDownload`** — `share_downloads`: link_id, user_id (владелец),
+    ip, user_agent (Text), referer, downloaded_at. Связь link.downloads (cascade).
+    Миграция `0006_share_downloads`.
+  * **Запись журнала** — `GET /api/share/{token}` собирает IP (приоритет
+    `X-Forwarded-For`, иначе request.client.host) и заголовки User-Agent/Referer,
+    пишет через `db.record_share_download`; ошибка журнала не ломает скачивание.
+  * **Просмотр владельцем** — `GET /api/shares/{link_id}/downloads`
+    (`db.list_share_downloads`, фильтр по user_id — изоляция). Схема
+    `ShareDownloadOut`.
+  * **UI** — в модале ссылки кнопка «Скачивания (N)» загружает и показывает
+    таблицу журнала; состояние `shareDownloads`, метод `loadShareDownloads` в app.ts.
+  Версия — 2.13.0.
 
 * **v2.12.0** — публичные ссылки на скачивание файлов:
   * **Модель `PublicLink`** — `public_links`: user_id, file_id, token

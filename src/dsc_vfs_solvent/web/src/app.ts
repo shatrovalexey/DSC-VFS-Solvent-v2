@@ -46,6 +46,14 @@ interface ShareLink {
   created_at: string;
 }
 
+interface ShareDownload {
+  id: number;
+  ip: string;
+  user_agent: string;
+  referer: string;
+  downloaded_at: string;
+}
+
 interface AccountItem {
   id: number;
   driver: string;
@@ -257,6 +265,8 @@ createApp(
         selectedIds: [] as number[],
         // Публичная ссылка, показываемая в модале (null — закрыт).
         share: null as ShareLink | null,
+        // Журнал скачиваний по открытой ссылке.
+        shareDownloads: [] as ShareDownload[],
         adminSearch: "",
 
         // Данные
@@ -758,6 +768,7 @@ createApp(
         try {
           const link = await this.api("/files/" + id + "/share", { method: "POST" });
           this.share = link as ShareLink;
+          this.shareDownloads = [];
           this.toast("Ссылка создана");
         } catch (e) {
           this.toast((e as Error).message, true);
@@ -781,6 +792,18 @@ createApp(
           await this.api("/shares/" + this.share.id, { method: "DELETE" });
           this.share.disabled = true;
           this.toast("Ссылка отозвана");
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async loadShareDownloads(): Promise<void> {
+        if (!this.share) return;
+        try {
+          this.shareDownloads = await this.api(
+            `/shares/${this.share.id}/downloads`,
+            { method: "GET" },
+          );
         } catch (e) {
           this.toast((e as Error).message, true);
         }

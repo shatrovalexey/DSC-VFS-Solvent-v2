@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -351,3 +351,42 @@ class PublicLink(Base):
     user: Mapped[User] = relationship(back_populates="public_links")
     # Файл, на который ведёт ссылка.
     file_item: Mapped[FileItem] = relationship(back_populates="public_links")
+    # Журнал скачиваний по этой ссылке (каскадно удаляется со ссылкой).
+    downloads: Mapped[list["ShareDownload"]] = relationship(
+        back_populates="link", cascade="all, delete-orphan"
+    )
+
+
+class ShareDownload(Base):
+    """Запись о скачивании файла по публичной ссылке.
+
+    Фиксируется журнал «кто скачал и откуда» (общая информация из заголовков
+    запроса и IP): время, IP-адрес, User-Agent и Referer. Идентифицирующая
+    информация не хранится — только обезличенные метаданные запроса.
+    """
+
+    __tablename__ = "share_downloads"
+
+    # Первичный ключ записи.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Публичная ссылка, по которой выполнили скачивание; каскад со ссылкой.
+    link_id: Mapped[int] = mapped_column(
+        ForeignKey("public_links.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Владелец ссылки/файла (для изоляции: только владелец видит журнал).
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # IP-адрес, с которого поступил запрос (может быть проксировано).
+    ip: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    # User-Agent браузера/клиента (может быть большим — Text).
+    user_agent: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # Referer (страница, с которой перешли), если задан.
+    referer: Mapped[str] = mapped_column(String(2048), default="", nullable=False)
+    # Дата/время скачивания.
+    downloaded_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    # Ссылка, по которой скачали файл.
+    link: Mapped[PublicLink] = relationship(back_populates="downloads")

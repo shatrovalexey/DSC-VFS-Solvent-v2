@@ -24,6 +24,7 @@ from dsc_vfs_solvent.models import (
     FileItem,
     FileNode,
     PublicLink,
+    ShareDownload,
     UploadTask,
     User,
     VerificationCode,
@@ -755,3 +756,43 @@ class Database:
                 return False
             link.disabled = True
             return True
+
+    def record_share_download(
+        self,
+        link_id: int,
+        user_id: int,
+        ip: str = "",
+        user_agent: str = "",
+        referer: str = "",
+    ) -> None:
+        """Записать в журнал факт скачивания файла по публичной ссылке."""
+        with self.session() as s:
+            s.add(ShareDownload(
+                link_id=link_id,
+                user_id=user_id,
+                ip=ip,
+                user_agent=user_agent,
+                referer=referer,
+            ))
+
+    def list_share_downloads(
+        self, link_id: int, user_id: int, limit: int = 200
+    ) -> list[ShareDownload]:
+        """Журнал скачиваний по ссылке, видимый только её владельцу.
+
+        Фильтрует по user_id, чтобы владелец видел только свою ссылку.
+        """
+        with self.session() as s:
+            return list(
+                s.scalars(
+                    select(ShareDownload)
+                    .join(PublicLink, ShareDownload.link_id == PublicLink.id)
+                    .where(
+                        ShareDownload.link_id == link_id,
+                        PublicLink.user_id == user_id,
+                        ShareDownload.user_id == user_id,
+                    )
+                    .order_by(ShareDownload.downloaded_at.desc())
+                    .limit(limit)
+                )
+            )
