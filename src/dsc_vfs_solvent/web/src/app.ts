@@ -32,6 +32,7 @@ interface FileItem {
   name: string;
   size: number;
   replication: string;
+  folder: string;
   created_at: string;
 }
 
@@ -239,6 +240,11 @@ createApp(
         accFields: {} as Record<string, string | number>,
         // Уровень репликации для новых файлов
         fileReplication: "low",
+        // Папка загрузки и текущий фильтр по папке.
+        uploadFolder: "",
+        currentFolder: "",
+        folders: [] as string[],
+        selectedIds: [] as number[],
         adminSearch: "",
 
         // Данные
@@ -524,12 +530,28 @@ createApp(
       async loadFiles(): Promise<void> {
         this.loading = true;
         try {
-          this.files = await this.api("/files");
+          const q = this.currentFolder
+            ? "?folder=" + encodeURIComponent(this.currentFolder)
+            : "";
+          this.files = await this.api("/files" + q);
         } catch (e) {
           this.toast((e as Error).message, true);
         } finally {
           this.loading = false;
         }
+      },
+
+      async loadFolders(): Promise<void> {
+        try {
+          this.folders = await this.api("/files/folders");
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      goFolder(folder: string): void {
+        this.currentFolder = folder || "";
+        this.loadFiles();
       },
 
       async loadAll(): Promise<void> {
@@ -586,17 +608,24 @@ createApp(
         this.uploadStatus = "Приём файла…";
         this.uploadError = "";
         try {
+          const params = new URLSearchParams({
+            replication: this.fileReplication,
+          });
+          if (this.uploadFolder) params.set("folder", this.uploadFolder);
           const accepted = await this.api(
-            "/files?replication=" + encodeURIComponent(this.fileReplication),
+            "/files?" + params.toString(),
             { method: "POST", headers: {}, body: fd },
           );
+          const refresh = async () => {
+            await Promise.all([this.loadFiles(), this.loadFolders()]);
+          };
           if (accepted && typeof accepted.task_id === "number") {
             this.uploadStatus = "Обработка…";
             await this.streamUploadStatus(accepted.task_id);
           } else {
             this.uploadStatus = "";
             this.toast("Файл загружен");
-            await this.loadFiles();
+            await refresh();
           }
         } catch (e) {
           this.uploadStatus = "";
@@ -631,7 +660,7 @@ createApp(
               this.uploadError = "";
               this.toast("Файл загружен");
             }
-            this.loadFiles();
+            Promise.all([this.loadFiles(), this.loadFolders()]);
             resolve();
           };
           es.onmessage = (ev: MessageEvent) => {
@@ -706,6 +735,62 @@ createApp(
             { method: "POST" },
           );
           this.toast(res.message || "Уровень репликации обновлён");
+          await this.loadFiles();
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      // -- Пакетные операции ----------------------------------------------
+      toggleSelect(id: number): void {
+        const idx = this.selectedIds.indexOf(id);
+        if (idx >= 0) this.selectedIds.splice(idx, 1);
+        else this.selectedIds.push(id);
+      },
+
+      toggleSelectAll(): void {
+        if (this.selectedIds.length === this.files.length) {
+          this.selectedIds = [];
+        } else {
+          this.selectedIds = this.files.map((f: FileItem) => f.id);
+        }
+      },
+
+      async bulkDelete(): Promise<void> {
+        if (!this.selectedIds.length) return;
+        if (!window.confirm(`Удалить ${this.selectedIds.length} файл(ов)?`)) return;
+        try {
+          const res = await this.api("/files/bulk-delete", {
+            method: "POST",
+            body: JSON.stringify({ file_ids: this.selectedIds }),
+          });
+          this.selectedIds = [];
+          this.toast(`Удалено: ${res.ok}, ошибок: ${res.failed}`);
+          await this.loadFiles();
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async bulkReplicate(): Promise<void> {
+        if (!this.selectedIds.length) return;
+        const sel = window.prompt(
+          "Уровень репликации для выбранных файлов (low/medium/high):",
+          "medium",
+        );
+        if (sel === null) return;
+        const level = sel.trim().toLowerCase();
+        if (!["low", "medium", "high"].includes(level)) {
+          this.toast("Некорректный уровень репликации", true);
+          return;
+        }
+        try {
+          const res = await this.api("/files/bulk-replicate", {
+            method: "POST",
+            body: JSON.stringify({ file_ids: this.selectedIds, level }),
+          });
+          this.selectedIds = [];
+          this.toast(`Обработано: ${res.ok}, ошибок: ${res.failed}`);
           await this.loadFiles();
         } catch (e) {
           this.toast((e as Error).message, true);
@@ -860,7 +945,7 @@ createApp(
         try {
           this.currentUser = JSON.parse(storedUser);
           await this.api("/auth/me");
-          await this.loadAll();
+          await Promise.all([this.loadAll(), this.loadFolders()]);
           if (this.isAdmin) await this.adminLoadUsers();
         } catch (e) {
           this.token = "";

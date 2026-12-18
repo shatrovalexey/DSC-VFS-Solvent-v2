@@ -534,9 +534,35 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.10.0.
+Версия проекта: 2.11.0.
 
 ## История версий
+
+* **v2.11.0** — переобёртка ключа, папки, пакетные операции, healthcheck,
+  лимит активных операций:
+  * **Переобёртка ключа и паролей аккаунтов** — `POST /api/auth/forgot-password`
+    принимает опц. заголовок `X-VFS-Key` (старый ключ): `store.decrypt`
+    (исключение `UserKeyError` → None), `auth.reset_password(..., old_user_key)`
+    → `_reencrypt_account_passwords` (расшифровка старым ключом, перешифровка
+    новым) / `_has_account_passwords`; без старого ключа пароли вводятся заново.
+  * **Папки/структура** — `FileItem.folder` (String(1024), index), миграция
+    `0004_file_folders`; `db.list_files(folder=...)`, `db.list_folders`;
+    `FileOut.folder`; маршруты `GET /files?folder=`, `GET /files/folders`,
+    `POST /files?folder=` (strip `/\\`), `store_stream(folder=)`; UI: поле
+    «Папка», навигация, столбец «Папка» (`app.ts`: `currentFolder/loadFolders/goFolder`).
+  * **Пакетные операции** — схемы `BulkFilesRequest/ BulkReplicateRequest/ BulkResult`;
+    `POST /files/bulk-delete`, `POST /files/bulk-replicate` (направление по
+    уровню: выше — replicate, ниже — dereplicate); UI: чекбоксы и bulk-панель.
+  * **Healthcheck** — `GET /health` (liveness) и `GET /health/ready`
+    (readiness, `db.ping()` — SELECT 1; 503 при недоступной БД), без авторизации.
+  * **Лимит активных операций** — настройка `max_active_ops_per_user` (default 4);
+    счётчик активных операций на пользователя в `app_state.active_ops` (dict+lock,
+    помощники `try_acquire_op_slot`/`release_op_slot` в `deps.py`); применяется в
+    `replicate_file`, `bulk_replicate_files`, `migrate_account` (delete_account);
+    при превышении — 429.
+  * **Настройки** — `max_active_ops_per_user` добавлен в `AppSettings`
+    (env `MAX_ACTIVE_OPS_PER_USER`), `SettingsUpdate`, admin `_FILES_FIELDS`.
+  Версия — 2.11.0.
 
 * **v2.10.0** — реальный прогресс загрузок и управление репликацией:
   * **SSE** — `GET /api/files/tasks/{id}/stream` отдаёт события прогресса

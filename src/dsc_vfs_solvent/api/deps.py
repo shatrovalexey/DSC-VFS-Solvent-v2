@@ -242,6 +242,10 @@ class _AppState:
         self.auth_limiter: ratelimit.RateLimiter | None = None
         # Брокер событий прогресса фоновых загрузок (для SSE-потока).
         self.upload_events: UploadEventBroker | None = None
+        # Число активных «тяжёлых» файловых операций на пользователя
+        # (replicate/dereplicate/migrate) + блокировка доступа.
+        self.active_ops: dict[int, int] = {}
+        self.ops_lock = threading.Lock()
 
 
 app_state = _AppState()
@@ -307,6 +311,31 @@ def get_upload_event_broker() -> UploadEventBroker:
     if app_state.upload_events is None:
         app_state.upload_events = UploadEventBroker()
     return app_state.upload_events
+
+
+def try_acquire_op_slot(user_id: int, limit: int) -> bool:
+    """Захватить слот активной операции пользователя, если есть место.
+
+    Возвращает True, если слот занят (активный count < limit), иначе False.
+    Вызывается в начале «тяжёлой» файловой операции (репликация/перенос);
+    слот освобождается через `release_op_slot`.
+    """
+    with app_state.ops_lock:
+        count = app_state.active_ops.get(user_id, 0)
+        if count >= max(1, limit):
+            return False
+        app_state.active_ops[user_id] = count + 1
+        return True
+
+
+def release_op_slot(user_id: int) -> None:
+    """Освободить слот активной операции пользователя."""
+    with app_state.ops_lock:
+        count = app_state.active_ops.get(user_id, 0)
+        if count <= 1:
+            app_state.active_ops.pop(user_id, None)
+        else:
+            app_state.active_ops[user_id] = count - 1
 
 
 def get_auth_limiter(settings: SettingsDep) -> ratelimit.RateLimiter:

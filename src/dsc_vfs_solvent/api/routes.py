@@ -32,6 +32,8 @@ from dsc_vfs_solvent.api.deps import (
     get_storage_manager,
     get_upload_event_broker,
     get_user_key_store,
+    release_op_slot,
+    try_acquire_op_slot,
 )
 from dsc_vfs_solvent.api.schemas import (
     ADMIN_EDITABLE_FIELDS,
@@ -39,6 +41,9 @@ from dsc_vfs_solvent.api.schemas import (
     AccountOut,
     AccountUpdate,
     AuthResponse,
+    BulkFilesRequest,
+    BulkReplicateRequest,
+    BulkResult,
     ChangePasswordRequest,
     DeleteAccountRequest,
     FileNodeOut,
@@ -155,16 +160,30 @@ def forgot_password(
     payload: ResetPasswordRequest,
     limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
+    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
     settings: SettingsDep,
+    x_vfs_key: Annotated[str | None, Header()] = None,
 ) -> MessageResponse:
-    """Восстановление пароля: сервер генерирует случайный пароль и шлёт на e-mail."""
+    """Восстановление пароля: сервер генерирует случайный пароль и шлёт на e-mail.
+
+    Если передан заголовок X-VFS-Key со старым ключом пользователя
+    (сохранённый клиентом user_key), пароли аккаунтов хранилищ будут
+    перешифрованы новым ключом и не потеряются.
+    """
     check_auth_rate(limiter, f"forgot:{request.client.host if request.client else '?'}")
     # Дополнительный лимит по e-mail: один адрес нельзя заваливать сбросами.
     check_auth_rate(
         limiter,
         f"forgot-mail:{payload.username.strip().lower()}",
     )
-    auth.reset_password(db, settings, payload.username)
+    old_user_key: str | None = None
+    if x_vfs_key:
+        # Перешифровка паролей возможна только с корректным старым ключом.
+        try:
+            old_user_key = store.decrypt(x_vfs_key)
+        except UserKeyError:
+            old_user_key = None
+    auth.reset_password(db, settings, payload.username, old_user_key=old_user_key)
     return MessageResponse(message="Если e-mail зарегистрирован, новый пароль отправлен")
 
 
@@ -386,6 +405,11 @@ _FILES_FIELDS = [
         "hint": "Максимум одновременно обрабатываемых загрузок одним пользователем",
     },
     {
+        "key": "max_active_ops_per_user",
+        "label": "Активных операций на пользователя",
+        "hint": "Максимум одновременных тяжёлых операций (репликация/перенос) на пользователя",
+    },
+    {
         "key": "verify_account_on_save",
         "label": "Проверять подключение аккаунта при сохранении",
         "hint": "Рекомендуется: при добавлении/изменении аккаунта устанавливать соединение с хранилищем",
@@ -443,7 +467,7 @@ def _settings_sections(settings) -> list[SectionOut]:
         ("ttl", "Сроки действия",
          ("token_ttl_seconds", "code_ttl_seconds")),
         ("files_workers", "Файлы и воркеры",
-         ("chunk_size", "upload_workers", "max_active_uploads_per_user", "verify_account_on_save")),
+         ("chunk_size", "upload_workers", "max_active_uploads_per_user", "max_active_ops_per_user", "verify_account_on_save")),
         ("smtp", "Почта (SMTP)",
          ("smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from")),
     ):
@@ -676,6 +700,7 @@ def delete_account(
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
     manager: Annotated[StorageManager, Depends(get_storage_manager)],
+    settings: SettingsDep,
 ) -> MessageResponse:
     with db.session() as session:
         account = session.get(Account, account_id)
@@ -688,10 +713,21 @@ def delete_account(
             a for a in db.list_accounts_except(current_user.id, account_id) if a.enabled
         ]
         if targets:
+            if not try_acquire_op_slot(current_user.id, settings.max_active_ops_per_user):
+                raise HTTPException(
+                    status_code=429,
+                    detail=(
+                        f"Слишком много одновременных операций "
+                        f"(максимум {settings.max_active_ops_per_user}). "
+                        "Дождитесь завершения текущих"
+                    ),
+                )
             try:
                 moved = manager.migrate_account(account_id, user_id=current_user.id)
             except StorageError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            finally:
+                release_op_slot(current_user.id)
             message = f"Аккаунт удалён, частей перенесено: {moved}"
         else:
             # Других доступных аккаунтов нет — удаляем последний аккаунт вместе
@@ -771,11 +807,13 @@ async def upload_file(
     file: UploadFile = File(...),
     user_key: Annotated[str | None, Depends(_optional_user_key)] = None,
     replication: str = Query(default="low", description="Уровень репликации: low/medium/high"),
+    folder: str = Query(default="", description="Папка для сохранения файла (пусто — корень)"),
 ) -> UploadAccepted:
     if not file.filename:
         raise HTTPException(status_code=400, detail="Имя файла не указано")
     if replication not in REPLICATION_LEVELS:
         raise HTTPException(status_code=400, detail="Неверный уровень репликации")
+    folder = folder.strip("/\\")
 
     db = app_state.db
     if db is None:
@@ -809,6 +847,7 @@ async def upload_file(
         current_user.id,
         user_key,
         replication,
+        folder,
     )
     return UploadAccepted(task_id=task.id, status="pending")
 
@@ -827,7 +866,9 @@ def _tmp_path(settings: SettingsDep, task_id: int) -> Path:
     return settings.data_dir / "uploads" / f"upload-{task_id}.tmp"
 
 
-def _process_upload(task_id: int, user_id: int, user_key: str | None, replication: str) -> None:
+def _process_upload(
+    task_id: int, user_id: int, user_key: str | None, replication: str, folder: str = ""
+) -> None:
     from dsc_vfs_solvent.settings import AppSettings
 
     settings = AppSettings.load()
@@ -859,6 +900,7 @@ def _process_upload(task_id: int, user_id: int, user_key: str | None, replicatio
                 name=_task_name(db, task_id, user_id),
                 user_id=user_id,
                 replication=replication,
+                folder=folder,
                 progress_cb=_progress,
             )
         db.update_upload_task(task_id, user_id, status="done", file_item_id=file_id)
@@ -959,8 +1001,87 @@ def list_files(
     db: Annotated[Database, Depends(get_db)],
     limit: int = Query(default=100, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
+    folder: str = Query(default="", description="Папка для фильтрации (пусто — корень)"),
 ) -> list[FileItem]:
-    return db.list_files(current_user.id, limit=limit, offset=offset)
+    return db.list_files(
+        current_user.id, limit=limit, offset=offset,
+        folder=folder if folder else None,
+    )
+
+
+@router.get("/files/folders", response_model=list[str])
+def list_folders(
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> list[str]:
+    """Список папок пользователя (для структуры/фильтра)."""
+    return db.list_folders(current_user.id)
+
+
+@router.post("/files/bulk-delete", response_model=BulkResult)
+def bulk_delete_files(
+    payload: BulkFilesRequest,
+    current_user: CurrentUser,
+    manager: Annotated[StorageManager, Depends(get_storage_manager)],
+) -> BulkResult:
+    """Пакетное удаление файлов."""
+    result = BulkResult()
+    for file_id in payload.file_ids:
+        try:
+            manager.purge(file_id, user_id=current_user.id)
+            result.ok += 1
+        except StorageError as exc:
+            result.failed += 1
+            result.errors[str(file_id)] = str(exc)
+    return result
+
+
+@router.post("/files/bulk-replicate", response_model=BulkResult)
+def bulk_replicate_files(
+    payload: BulkReplicateRequest,
+    current_user: CurrentUser,
+    manager: Annotated[StorageManager, Depends(get_storage_manager)],
+    db: Annotated[Database, Depends(get_db)],
+    settings: SettingsDep,
+) -> BulkResult:
+    """Пакетное изменение уровня репликации группы файлов.
+
+    Для каждого файла уровень приводится к целевому (повышение или понижение,
+    см. replicate_file/dereplicate_file). Вся пакетная операция занимает один
+    слот активных операций пользователя.
+    """
+    if payload.level not in REPLICATION_LEVELS:
+        raise HTTPException(status_code=400, detail="Неверный уровень репликации")
+    if not try_acquire_op_slot(current_user.id, settings.max_active_ops_per_user):
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Слишком много одновременных операций "
+                f"(максимум {settings.max_active_ops_per_user}). "
+                "Дождитесь завершения текущих"
+            ),
+        )
+    result = BulkResult()
+    ordering = {"low": 0, "medium": 1, "high": 2}
+    try:
+        for file_id in payload.file_ids:
+            item = db.file_item(file_id, current_user.id)
+            if item is None:
+                result.failed += 1
+                result.errors[str(file_id)] = "Файл не найден"
+                continue
+            try:
+                if ordering[payload.level] > ordering[item.replication]:
+                    manager.replicate_file(file_id, current_user.id, payload.level)
+                elif ordering[payload.level] < ordering[item.replication]:
+                    manager.dereplicate_file(file_id, current_user.id, payload.level)
+                result.ok += 1
+            except StorageError as exc:
+                result.failed += 1
+                result.errors[str(file_id)] = str(exc)
+    finally:
+        release_op_slot(current_user.id)
+    return result
 
 
 @router.get("/files/{file_id}", response_model=FileOut)
@@ -1035,6 +1156,7 @@ def replicate_file(
     current_user: CurrentUser,
     manager: Annotated[StorageManager, Depends(get_storage_manager)],
     db: Annotated[Database, Depends(get_db)],
+    settings: SettingsDep,
     level: str = Query(default="high", description="Целевой уровень репликации: low/medium/high"),
 ) -> MessageResponse:
     """Изменить уровень репликации существующего файла (в обе стороны).
@@ -1045,25 +1167,63 @@ def replicate_file(
     """
     if level not in REPLICATION_LEVELS:
         raise HTTPException(status_code=400, detail="Неверный уровень репликации")
-    # Определяем направление по текущему уровню файла.
-    item = db.file_item(file_id, current_user.id)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Файл не найден")
-    ordering = {"low": 0, "medium": 1, "high": 2}
+    # Лимит одновременных «тяжёлых» операций на пользователя.
+    if not try_acquire_op_slot(current_user.id, settings.max_active_ops_per_user):
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Слишком много одновременных операций "
+                f"(максимум {settings.max_active_ops_per_user}). "
+                "Дождитесь завершения текущих"
+            ),
+        )
     try:
-        if ordering[level] > ordering[item.replication]:
-            changed = manager.replicate_file(file_id, current_user.id, level)
-            verb, target = "повышен", "добавлено копий"
-        elif ordering[level] < ordering[item.replication]:
-            changed = manager.dereplicate_file(file_id, current_user.id, level)
-            verb, target = "понижен", "удалено копий"
-        else:
-            changed = 0
-            verb, target = "", "копии не требовались"
-    except StorageError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        # Определяем направление по текущему уровню файла.
+        item = db.file_item(file_id, current_user.id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="Файл не найден")
+        ordering = {"low": 0, "medium": 1, "high": 2}
+        try:
+            if ordering[level] > ordering[item.replication]:
+                changed = manager.replicate_file(file_id, current_user.id, level)
+                verb, target = "повышен", "добавлено копий"
+            elif ordering[level] < ordering[item.replication]:
+                changed = manager.dereplicate_file(file_id, current_user.id, level)
+                verb, target = "понижен", "удалено копий"
+            else:
+                changed = 0
+                verb, target = "", "копии не требовались"
+        except StorageError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        release_op_slot(current_user.id)
     if changed:
         message = f"Уровень репликации {verb} до {level}, {target}: {changed}"
     else:
         message = f"Файл уже на уровне {level} — {target or 'изменения не требуются'}"
     return MessageResponse(message=message)
+
+
+# -- Healthcheck / readiness -----------------------------------------------
+
+@router.get("/health", include_in_schema=False)
+def health() -> dict:
+    """Liveness-проверка: сервер жив."""
+    return {"status": "ok"}
+
+
+@router.get("/health/ready", include_in_schema=False)
+def readiness(
+    settings: SettingsDep,
+) -> dict:
+    """Readiness-проверка: готов ли сервер принимать трафик.
+
+    Проверяет доступность PostgreSQL. При недоступности БД возвращает 503,
+    иначе — 200 со статусом ready.
+    """
+    db = app_state.db
+    ok = db is not None and db.ping()
+    body = {"status": "ready" if ok else "not_ready", "db": "ok" if ok else "error"}
+    if not ok:
+        raise HTTPException(status_code=503, detail=body)
+    return body

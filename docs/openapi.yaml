@@ -1,35 +1,39 @@
 openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
-  description: |
-    REST API клиента децентрализованного хранения данных.
+  description: 'REST API клиента децентрализованного хранения данных.
+
     Поддерживаются хранилища FTP, FTPS, SFTP и IMAP.
 
+
     Авторизация: Bearer-токен, получаемый через `/api/auth/login`
+
     или `/api/auth/register`. Все эндпоинты, кроме `/api/auth/*`,
+
     требуют заголовок `Authorization: Bearer <token>`.
-  version: 2.10.0
-servers:
-  - url: http://127.0.0.1:8000
-    description: Локальный сервер по умолчанию
-tags:
-  - name: auth
-    description: Регистрация, вход и управление токенами
-  - name: accounts
-    description: Учётные записи внешних хранилищ
-  - name: files
-    description: Файлы в децентрализованном хранилище
-  - name: admin
-    description: Администрирование (баны пользователей)
+
+    '
+  version: 2.11.0
 paths:
   /api/auth/register:
     post:
-      tags: [auth]
-      summary: Регистрация пользователя по e-mail
-      description: |
-        Отправляет одноразовый код подтверждения на указанный e-mail.
-        Токен выдаётся только после подтверждения (/api/auth/verify).
-      operationId: register
+      tags:
+      - core
+      summary: Register
+      description: 'Регистрация по e-mail. На почту отправляется код подтверждения.
+
+
+        Пока e-mail не подтверждён (POST /api/auth/verify), вход невозможен.'
+      operationId: register_api_auth_register_post
+      parameters:
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       requestBody:
         required: true
         content:
@@ -38,75 +42,94 @@ paths:
               $ref: '#/components/schemas/RegisterRequest'
       responses:
         '200':
-          description: Пользователь создан, ожидает подтверждения e-mail (token пустой)
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
-        '400':
-          description: Некорректные данные (не e-mail, короткий пароль, дубликат)
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/auth/verify:
     post:
-      tags: [auth]
-      summary: Подтвердить e-mail кодом из письма
-      operationId: verifyEmail
+      tags:
+      - core
+      summary: Verify Email
+      description: Подтвердить e-mail кодом из письма и получить токен.
+      operationId: verify_email_api_auth_verify_post
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/VerifyEmailRequest'
+        required: true
       responses:
         '200':
-          description: E-mail подтверждён, выдан токен
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
-        '400':
-          description: Неверный или истёкший код
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/auth/change-password:
     post:
-      tags: [auth]
-      summary: Сменить пароль
-      operationId: changePassword
-      security:
-        - bearerAuth: []
+      tags:
+      - core
+      summary: Change Password
+      description: Сменить пароль текущего пользователя.
+      operationId: change_password_api_auth_change_password_post
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ChangePasswordRequest'
+        required: true
       responses:
         '200':
-          description: Пароль изменён
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '400':
-          description: Неверный текущий пароль или короткий новый
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /api/auth/forgot-password:
     post:
-      tags: [auth]
-      summary: Восстановление пароля
-      description: |
-        Сервер генерирует случайный пароль и отправляет его на e-mail.
-        При следующем входе пользователь обязан сменить пароль.
-      operationId: forgotPassword
+      tags:
+      - core
+      summary: Forgot Password
+      description: 'Восстановление пароля: сервер генерирует случайный пароль и шлёт на e-mail.
+
+
+        Если передан заголовок X-VFS-Key со старым ключом пользователя
+
+        (сохранённый клиентом user_key), пароли аккаунтов хранилищ будут
+
+        перешифрованы новым ключом и не потеряются.'
+      operationId: forgot_password_api_auth_forgot_password_post
+      parameters:
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       requestBody:
         required: true
         content:
@@ -115,21 +138,48 @@ paths:
               $ref: '#/components/schemas/ResetPasswordRequest'
       responses:
         '200':
-          description: Запрос принят (если e-mail зарегистрирован — пароль отправлен)
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/auth/delete-account:
     post:
-      tags: [auth]
-      summary: Удалить аккаунт со всеми файлами
-      description: |
-        Требует подтверждения паролем. Все файлы уничтожаются во внешних
-        хранилищах, аккаунт и связанные данные удаляются.
-      operationId: deleteMyAccount
+      tags:
+      - core
+      summary: Delete My Account
+      description: 'Снять регистрацию: уничтожить файлы и удалить аккаунт.
+
+
+        Перед удалением записи пользователя пытаемся уничтожить все его файлы во
+
+        внешних хранилищах (manager.purge). Если какую-то часть удалить не удалось
+
+        (сбой соединения с хранилищем и т.п.), ошибка НЕ глотается молча: она
+
+        логируется, а список неудалённых файлов возвращается в сообщении. Сам
+
+        аккаунт пользователя при этом удаляется — даже если остались не до конца
+
+        удалённые внешние части (подтверждено паролем).'
+      operationId: delete_my_account_api_auth_delete_account_post
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
+      parameters:
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       requestBody:
         required: true
         content:
@@ -138,322 +188,312 @@ paths:
               $ref: '#/components/schemas/DeleteAccountRequest'
       responses:
         '200':
-          description: Аккаунт удалён
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '400':
-          description: Неверный пароль
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/auth/login:
     post:
-      tags: [auth]
-      summary: Вход, получение Bearer-токена
-      operationId: login
+      tags:
+      - core
+      summary: Login
+      operationId: login_api_auth_login_post
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/LoginRequest'
+        required: true
       responses:
         '200':
-          description: Успешный вход, возвращается токен
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthResponse'
-        '401':
-          description: Неверное имя пользователя или пароль
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/auth/logout:
     post:
-      tags: [auth]
-      summary: Выход, отзыв текущего токена
-      operationId: logout
-      security:
-        - bearerAuth: []
+      tags:
+      - core
+      summary: Logout
+      operationId: logout_api_auth_logout_post
       responses:
         '200':
-          description: Токен отозван
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '401':
-          description: Требуется авторизация
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+      security:
+      - HTTPBearer: []
   /api/auth/me:
     get:
-      tags: [auth]
-      summary: Текущий пользователь
-      operationId: me
-      security:
-        - bearerAuth: []
+      tags:
+      - core
+      summary: Me
+      operationId: me_api_auth_me_get
       responses:
         '200':
-          description: Информация о текущем пользователе
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserOut'
-        '401':
-          description: Требуется авторизация
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+      security:
+      - HTTPBearer: []
   /api/auth/public-key:
     get:
-      tags: [auth]
-      summary: Открытый RSA-ключ сервера
-      description: Используется клиентом для шифрования ключа пользователя (X-VFS-Key)
-      operationId: publicKey
+      tags:
+      - core
+      summary: Public Key
+      description: Открытый RSA-ключ сервера для шифрования ключа пользователя.
+      operationId: public_key_api_auth_public_key_get
       responses:
         '200':
-          description: Открытый ключ сервера
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  public_key:
-                    type: string
-  /api/auth/key:
-    post:
-      tags: [auth]
-      summary: Передать зашифрованный ключ пользователя
-      description: |
-        Ключ пользователя шифруется открытым ключом сервера (RSA-OAEP)
-        и передаётся в заголовке X-VFS-Key. Сервер расшифровывает и
-        кэширует его в памяти (не сохраняет в БД).
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: X-VFS-Key
-          in: header
-          required: true
-          schema:
-            type: string
-      responses:
-        '200':
-          description: Ключ принят
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '400':
-          description: Ошибка расшифровки ключа
+  /api/auth/key:
+    post:
+      tags:
+      - core
+      summary: Submit Key
+      description: 'Передать зашифрованный ключ пользователя на сервер.
+
+
+        Ключ шифруется открытым ключом сервера (RSA-OAEP), передаётся
+
+        в заголовке X-VFS-Key, расшифровывается и кэшируется в памяти.'
+      operationId: submit_key_api_auth_key_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
+      responses:
+        '200':
+          description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/MessageResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/admin/users:
     get:
-      tags: [admin]
-      summary: Список пользователей (только администратор)
-      description: Поиск по имени через параметр q
-      operationId: adminListUsers
+      tags:
+      - core
+      summary: Admin List Users
+      description: 'Список пользователей (только администратор), с поиском по имени.
+
+
+        При просмотре списка автоматически снимаются баны, срок которых наступил
+
+        (первый день месяца, следующего за месяцем установки бана).'
+      operationId: admin_list_users_api_admin_users_get
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
       parameters:
-        - name: q
-          in: query
-          required: false
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
           description: Поиск по имени пользователя
-          schema:
-            type: string
+          title: Q
+        description: Поиск по имени пользователя
       responses:
         '200':
-          description: Список пользователей
+          description: Successful Response
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/UserOut'
-        '403':
-          description: Требуются права администратора
+                title: Response Admin List Users Api Admin Users Get
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/admin/users/{user_id}/ban:
     post:
-      tags: [admin]
-      summary: Забанить пользователя (только администратор)
-      operationId: adminBanUser
+      tags:
+      - core
+      summary: Admin Ban User
+      description: Забанить пользователя (только администратор). Нельзя банить админа.
+      operationId: admin_ban_user_api_admin_users__user_id__ban_post
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
       parameters:
-        - name: user_id
-          in: path
-          required: true
-          schema:
-            type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: User Id
       responses:
         '200':
-          description: Пользователь забанен
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '403':
-          description: Требуются права администратора
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Пользователь не найден
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/admin/users/{user_id}/unban:
     post:
-      tags: [admin]
-      summary: Разбанить пользователя (только администратор)
-      operationId: adminUnbanUser
+      tags:
+      - core
+      summary: Admin Unban User
+      description: Разбанить пользователя (только администратор).
+      operationId: admin_unban_user_api_admin_users__user_id__unban_post
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
       parameters:
-        - name: user_id
-          in: path
-          required: true
-          schema:
-            type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: User Id
       responses:
         '200':
-          description: Пользователь разбанен
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '403':
-          description: Требуются права администратора
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Пользователь не найден
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/admin/settings:
     get:
-      tags: [admin]
-      summary: Получить runtime-настройки (только администратор)
-      description: |
-        Возвращает редактируемые настройки сгруппированными по разделам.
-        Секреты (RSA-ключи, master_key, пароль БД) не возвращаются.
-      operationId: adminGetSettings
-      security:
-        - bearerAuth: []
+      tags:
+      - core
+      summary: Admin Get Settings
+      description: 'Текущие runtime-настройки приложения (только администратор).
+
+
+        Возвращает только редактируемые поля, сгруппированные по разделам.
+
+        Секреты (RSA-ключи, master_key, пароль БД) не возвращаются.'
+      operationId: admin_get_settings_api_admin_settings_get
       responses:
         '200':
-          description: Текущие настройки
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/SettingsOut'
-        '401':
-          description: Требуется авторизация
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Требуются права администратора
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-    put:
-      tags: [admin]
-      summary: Частичная правка runtime-настроек (только администратор)
-      description: |
-        Принимает редактируемые поля, валидирует и сохраняет в settings.json.
-        Изменения вступят в силу после перезапуска сервера.
-      operationId: adminUpdateSettings
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
+    put:
+      tags:
+      - core
+      summary: Admin Update Settings
+      description: 'Принять частичную правку runtime-настроек.
+
+
+        Валидирует через pydantic (SettingsUpdate), накладывает полученные поля
+
+        на текущий AppSettings и сохраняет в settings.json (AppSettings.save()).
+
+        НЕ применяется на горячую — изменения вступят в силу после перезапуска
+
+        сервера (без hot-reload лимитера/воркеров/кэша).'
+      operationId: admin_update_settings_api_admin_settings_put
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/SettingsUpdate'
+        required: true
       responses:
         '200':
-          description: Настройки сохранены
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '400':
-          description: Нет полей для обновления или поле не редактируется через UI
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Требуется авторизация
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Требуются права администратора
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /api/accounts:
     get:
-      tags: [accounts]
-      summary: Список аккаунтов текущего пользователя
-      operationId: listAccounts
+      tags:
+      - core
+      summary: List Accounts
+      operationId: list_accounts_api_accounts_get
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
       responses:
         '200':
-          description: Список аккаунтов
+          description: Successful Response
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/AccountOut'
-        '401':
-          description: Требуется авторизация
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                title: Response List Accounts Api Accounts Get
     post:
-      tags: [accounts]
-      summary: Добавить аккаунт хранилища
-      description: |
-        Обязательные поля определяются типом драйвера: для ftp/ftps/sftp/imap/
-        webdav/s3 — host и login; для vk — только login (access_token).
-        Если включена настройка `verify_account_on_save`, перед сохранением
-        устанавливается соединение с хранилищем; при неудаче аккаунт не создаётся.
-      operationId: createAccount
+      tags:
+      - core
+      summary: Create Account
+      operationId: create_account_api_accounts_post
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
+      parameters:
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       requestBody:
         required: true
         content:
@@ -462,40 +502,40 @@ paths:
               $ref: '#/components/schemas/AccountCreate'
       responses:
         '200':
-          description: Аккаунт создан
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountOut'
-        '400':
-          description: Некорректные данные
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Требуется авторизация
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/accounts/{account_id}:
-    parameters:
+    patch:
+      tags:
+      - core
+      summary: Update Account
+      operationId: update_account_api_accounts__account_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
       - name: account_id
         in: path
         required: true
         schema:
           type: integer
-    patch:
-      tags: [accounts]
-      summary: Обновить аккаунт
-      description: |
-        При изменении параметров соединения (host/port/login/password/path/driver)
-        и включённой настройке `verify_account_on_save` проверяется подключение
-        к хранилищу; при неудаче изменения не применяются.
-      operationId: updateAccount
-      security:
-        - bearerAuth: []
+          title: Account Id
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       requestBody:
         required: true
         content:
@@ -504,739 +544,1143 @@ paths:
               $ref: '#/components/schemas/AccountUpdate'
       responses:
         '200':
-          description: Аккаунт обновлён
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountOut'
-        '404':
-          description: Аккаунт не найден
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
     delete:
-      tags: [accounts]
-      summary: Удалить аккаунт
-      description: |
-        Если в аккаунте есть части файлов, они переносятся в другие включённые
-        аккаунты пользователя. Если других доступных аккаунтов нет (удаляется
-        последний) — части файлов уничтожаются безвозвратно.
-      operationId: deleteAccount
+      tags:
+      - core
+      summary: Delete Account
+      operationId: delete_account_api_accounts__account_id__delete
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
+      parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Account Id
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       responses:
         '200':
-          description: Аккаунт удалён
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '400':
-          description: Ошибка при переносе частей (например, часть не удалось перенести)
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Аккаунт не найден
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/files/tasks/{task_id}:
-    get:
-      tags: [files]
-      summary: Состояние фоновой задачи загрузки
-      operationId: getUploadTask
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: task_id
-          in: path
-          required: true
-          schema:
-            type: integer
-      responses:
-        '200':
-          description: Состояние задачи
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UploadTaskOut'
-        '401':
-          description: Требуется авторизация
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Задача не найдена
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/files/tasks/{task_id}/stream:
-    get:
-      tags: [files]
-      summary: Поток прогресса загрузки (Server-Sent Events)
-      description: |
-        Отдаёт события text/event-stream с обновлениями статуса задачи загрузки
-        в реальном времени (data: JSON). Начальное событие — текущий статус из
-        БД; далее события по мере обработки частей; завершающее done/failed.
-      operationId: streamUploadTask
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: task_id
-          in: path
-          required: true
-          schema:
-            type: integer
-      responses:
-        '200':
-          description: Поток событий прогресса (text/event-stream)
-          content:
-            text/event-stream:
-              schema:
-                type: string
-        '401':
-          description: Требуется авторизация
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Задача не найдена
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/files:
-    get:
-      tags: [files]
-      summary: Список файлов текущего пользователя
-      operationId: listFiles
+    post:
+      tags:
+      - core
+      summary: Upload File
+      operationId: upload_file_api_files_post
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
       parameters:
-        - name: limit
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 1000
-            default: 100
-        - name: offset
-          in: query
-          required: false
-          schema:
-            type: integer
-            minimum: 0
-            default: 0
+      - name: replication
+        in: query
+        required: false
+        schema:
+          type: string
+          description: 'Уровень репликации: low/medium/high'
+          default: low
+          title: Replication
+        description: 'Уровень репликации: low/medium/high'
+      - name: folder
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Папка для сохранения файла (пусто — корень)
+          default: ''
+          title: Folder
+        description: Папка для сохранения файла (пусто — корень)
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_upload_file_api_files_post'
       responses:
         '200':
-          description: Список файлов
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadAccepted'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - core
+      summary: List Files
+      operationId: list_files_api_files_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 1000
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      - name: folder
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Папка для фильтрации (пусто — корень)
+          default: ''
+          title: Folder
+        description: Папка для фильтрации (пусто — корень)
+      responses:
+        '200':
+          description: Successful Response
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/FileOut'
-        '401':
-          description: Требуется авторизация
+                title: Response List Files Api Files Get
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-    post:
-      tags: [files]
-      summary: Загрузить файл (multipart/form-data)
-      operationId: uploadFile
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/files/tasks/{task_id}:
+    get:
+      tags:
+      - core
+      summary: Get Upload Task
+      operationId: get_upload_task_api_files_tasks__task_id__get
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadTaskOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/files/tasks/{task_id}/stream:
+    get:
+      tags:
+      - core
+      summary: Stream Upload Task
+      description: 'Поток реального прогресса фоновой загрузки (Server-Sent Events).
+
+
+        Отдаёт события `application/x-ndjson`-formatted text/event-stream c
+
+        обновлениями статуса задачи: начальное событие со статусом из БД, далее
+
+        события прогресса в реальном времени от фонового воркера, завершающее
+
+        событие `done`/`failed`. Когда задача завершена, поток закрывается.'
+      operationId: stream_upload_task_api_files_tasks__task_id__stream_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/files/folders:
+    get:
+      tags:
+      - core
+      summary: List Folders
+      description: Список папок пользователя (для структуры/фильтра).
+      operationId: list_folders_api_files_folders_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  type: string
+                type: array
+                title: Response List Folders Api Files Folders Get
+      security:
+      - HTTPBearer: []
+  /api/files/bulk-delete:
+    post:
+      tags:
+      - core
+      summary: Bulk Delete Files
+      description: Пакетное удаление файлов.
+      operationId: bulk_delete_files_api_files_bulk_delete_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       requestBody:
         required: true
         content:
-          multipart/form-data:
+          application/json:
             schema:
-              type: object
-              properties:
-                file:
-                  type: string
-                  format: binary
-              required: [file]
+              $ref: '#/components/schemas/BulkFilesRequest'
       responses:
         '200':
-          description: Файл сохранён
+          description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/FileOut'
-        '400':
-          description: Нет доступных аккаунтов хранилищ
+                $ref: '#/components/schemas/BulkResult'
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Требуется авторизация
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/files/bulk-replicate:
+    post:
+      tags:
+      - core
+      summary: Bulk Replicate Files
+      description: 'Пакетное изменение уровня репликации группы файлов.
+
+
+        Для каждого файла уровень приводится к целевому (повышение или понижение,
+
+        см. replicate_file/dereplicate_file). Вся пакетная операция занимает один
+
+        слот активных операций пользователя.'
+      operationId: bulk_replicate_files_api_files_bulk_replicate_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BulkReplicateRequest'
+      responses:
+        '200':
+          description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/BulkResult'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/files/{file_id}:
-    parameters:
+    get:
+      tags:
+      - core
+      summary: Get File
+      operationId: get_file_api_files__file_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
       - name: file_id
         in: path
         required: true
         schema:
           type: integer
-    get:
-      tags: [files]
-      summary: Информация о файле
-      operationId: getFile
-      security:
-        - bearerAuth: []
+          title: File Id
       responses:
         '200':
-          description: Информация о файле
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/FileOut'
-        '404':
-          description: Файл не найден
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
     delete:
-      tags: [files]
-      summary: Удалить файл
-      operationId: deleteFile
+      tags:
+      - core
+      summary: Delete File
+      operationId: delete_file_api_files__file_id__delete
       security:
-        - bearerAuth: []
+      - HTTPBearer: []
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: File Id
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       responses:
         '200':
-          description: Файл удалён
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '400':
-          description: Ошибка удаления
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Файл не найден
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/files/{file_id}/nodes:
-    parameters:
+    get:
+      tags:
+      - core
+      summary: Get File Nodes
+      operationId: get_file_nodes_api_files__file_id__nodes_get
+      security:
+      - HTTPBearer: []
+      parameters:
       - name: file_id
         in: path
         required: true
         schema:
           type: integer
-    get:
-      tags: [files]
-      summary: Части файла
-      operationId: getFileNodes
-      security:
-        - bearerAuth: []
+          title: File Id
       responses:
         '200':
-          description: Список частей
+          description: Successful Response
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/FileNodeOut'
-        '404':
-          description: Файл не найден
+                title: Response Get File Nodes Api Files  File Id  Nodes Get
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/files/{file_id}/download:
-    parameters:
-      - name: file_id
-        in: path
-        required: true
-        schema:
-          type: integer
     get:
-      tags: [files]
-      summary: Скачать файл
-      operationId: downloadFile
+      tags:
+      - core
+      summary: Download File
+      operationId: download_file_api_files__file_id__download_get
       security:
-        - bearerAuth: []
-      responses:
-        '200':
-          description: Содержимое файла
-          content:
-            application/octet-stream:
-              schema:
-                type: string
-                format: binary
-        '400':
-          description: Ошибка чтения (контрольная сумма, хранилище)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Файл не найден
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /api/files/{file_id}/replicate:
-    parameters:
+      - HTTPBearer: []
+      parameters:
       - name: file_id
         in: path
         required: true
         schema:
           type: integer
-    post:
-      tags: [files]
-      summary: Повысить уровень репликации файла
-      description: |
-        Добавляет недостающие копии частей файла на свободные включённые
-        аккаунты до целевого уровня (low/medium/high). Понижение уровня
-        невозможно — существующие копии не удаляются.
-      operationId: replicateFile
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: level
-          in: query
-          required: false
-          schema:
-            type: string
-            enum: [low, medium, high]
-            default: high
-          description: Целевой уровень репликации
+          title: File Id
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       responses:
         '200':
-          description: Уровень репликации повышен
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
-        '400':
-          description: Ошибка при повышении уровня или неверный уровень
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Файл не найден
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/files/{file_id}/replicate:
-    parameters:
+    post:
+      tags:
+      - core
+      summary: Replicate File
+      description: 'Изменить уровень репликации существующего файла (в обе стороны).
+
+
+        Приводит число копий частей к целевому уровню: если целевой уровень выше
+
+        текущего — добавляются недостающие копии; если ниже — лишние копии
+
+        удаляются (минимум на части всегда остаётся одна копия).'
+      operationId: replicate_file_api_files__file_id__replicate_post
+      security:
+      - HTTPBearer: []
+      parameters:
       - name: file_id
         in: path
         required: true
         schema:
           type: integer
-    post:
-      tags: [files]
-      summary: Повысить уровень репликации файла
-      description: |
-        Добавляет недостающие копии частей файла на свободные включённые
-        аккаунты до целевого уровня (low/medium/high). Понижение уровня
-        невозможно — существующие копии не удаляются.
-      operationId: replicateFile
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: level
-          in: query
-          required: false
-          schema:
-            type: string
-            enum: [low, medium, high]
-            default: high
-          description: Целевой уровень репликации
+          title: File Id
+      - name: level
+        in: query
+        required: false
+        schema:
+          type: string
+          description: 'Целевой уровень репликации: low/medium/high'
+          default: high
+          title: Level
+        description: 'Целевой уровень репликации: low/medium/high'
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
       responses:
         '200':
-          description: Уровень репликации повышен
+          description: Successful Response
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/MessageResponse'
-        '400':
-          description: Ошибка при повышении уровня или неверный уровень
+        '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Файл не найден
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
   schemas:
-    RegisterRequest:
-      type: object
-      required: [username, password]
+    AccountCreate:
       properties:
-        username:
+        driver:
           type: string
-          minLength: 1
-          maxLength: 128
-          description: E-mail пользователя (логин)
+          title: Driver
+          description: 'Тип хранилища: ftp, ftps, sftp, imap, webdav, s3 или vk'
+        host:
+          type: string
+          title: Host
+        port:
+          type: integer
+          title: Port
+          default: 0
+        login:
+          type: string
+          title: Login
         password:
           type: string
-          minLength: 6
-          maxLength: 256
-    LoginRequest:
-      type: object
-      required: [username, password]
-      properties:
-        username:
+          title: Password
+          default: ''
+        path:
           type: string
-        password:
+          title: Path
+          default: ''
+        enabled:
+          type: boolean
+          title: Enabled
+          default: true
+        label:
           type: string
-    UserOut:
+          title: Label
+          default: ''
       type: object
-      required: [id, username, created_at]
+      required:
+      - driver
+      - host
+      - login
+      title: AccountCreate
+    AccountOut:
       properties:
         id:
           type: integer
-        username:
+          title: Id
+        driver:
           type: string
-          description: E-mail пользователя (логин)
-        is_admin:
-          type: boolean
-          default: false
-        banned:
-          type: boolean
-          default: false
-        banned_at:
+          title: Driver
+        label:
           type: string
-          format: date-time
-          nullable: true
-          description: Дата/время установки бана (null, если не забанен)
-        banned_until:
+          title: Label
+        host:
           type: string
-          format: date-time
-          nullable: true
-          description: |
-            Дата автоматического снятия бана — первый день месяца,
-            следующего за месяцем установки (даже если до конца месяца
-            оставался 1 день)
-        email_confirmed:
+          title: Host
+        port:
+          type: integer
+          title: Port
+        login:
+          type: string
+          title: Login
+        path:
+          type: string
+          title: Path
+        enabled:
           type: boolean
-          default: true
-          description: E-mail подтверждён кодом из письма
-        must_change_password:
-          type: boolean
-          default: false
-          description: Требуется сменить пароль при следующем входе
+          title: Enabled
         created_at:
           type: string
           format: date-time
-    VerifyEmailRequest:
+          title: Created At
+        nodes_count:
+          type: integer
+          title: Nodes Count
+          default: 0
       type: object
-      required: [username, code]
+      required:
+      - id
+      - driver
+      - label
+      - host
+      - port
+      - login
+      - path
+      - enabled
+      - created_at
+      title: AccountOut
+    AccountUpdate:
       properties:
-        username:
-          type: string
-          description: E-mail
-        code:
-          type: string
-          minLength: 6
-          maxLength: 6
-          description: Код из письма (6 цифр)
-    ChangePasswordRequest:
-      type: object
-      required: [old_password, new_password]
-      properties:
-        old_password:
-          type: string
-        new_password:
-          type: string
-          minLength: 6
-          maxLength: 256
-    ResetPasswordRequest:
-      type: object
-      required: [username]
-      properties:
-        username:
-          type: string
-          description: E-mail
-    DeleteAccountRequest:
-      type: object
-      required: [password]
-      properties:
+        label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Label
+        host:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Host
+        port:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Port
+        login:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Login
         password:
-          type: string
-          description: Подтверждение удаления паролем
-    AuthResponse:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Password
+        path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Path
+        enabled:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Enabled
       type: object
-      required: [token, user]
+      title: AccountUpdate
+    AuthResponse:
       properties:
         token:
           type: string
+          title: Token
         token_type:
           type: string
+          title: Token Type
           default: bearer
         user:
           $ref: '#/components/schemas/UserOut'
-    MessageResponse:
       type: object
+      required:
+      - token
+      - user
+      title: AuthResponse
+    Body_upload_file_api_files_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+      - file
+      title: Body_upload_file_api_files_post
+    BulkFilesRequest:
+      properties:
+        file_ids:
+          items:
+            type: integer
+          type: array
+          title: File Ids
+          description: Список ID файлов
+      type: object
+      title: BulkFilesRequest
+      description: 'Тело пакетной операции: список идентификаторов файлов.'
+    BulkReplicateRequest:
+      properties:
+        file_ids:
+          items:
+            type: integer
+          type: array
+          title: File Ids
+          description: Список ID файлов
+        level:
+          type: string
+          title: Level
+          description: Целевой уровень репликации
+          default: medium
+      type: object
+      title: BulkReplicateRequest
+      description: Пакетное изменение уровня репликации группы файлов.
+    BulkResult:
+      properties:
+        ok:
+          type: integer
+          title: Ok
+          default: 0
+        failed:
+          type: integer
+          title: Failed
+          default: 0
+        errors:
+          additionalProperties:
+            type: string
+          type: object
+          title: Errors
+      type: object
+      title: BulkResult
+      description: Результат пакетной операции.
+    ChangePasswordRequest:
+      properties:
+        old_password:
+          type: string
+          title: Old Password
+        new_password:
+          type: string
+          maxLength: 256
+          minLength: 6
+          title: New Password
+      type: object
+      required:
+      - old_password
+      - new_password
+      title: ChangePasswordRequest
+    DeleteAccountRequest:
+      properties:
+        password:
+          type: string
+          title: Password
+          description: Подтверждение паролем
+      type: object
+      required:
+      - password
+      title: DeleteAccountRequest
+    FileNodeOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        file_item_id:
+          type: integer
+          title: File Item Id
+        account_id:
+          type: integer
+          title: Account Id
+        remote_id:
+          type: string
+          title: Remote Id
+        position:
+          type: integer
+          title: Position
+      type: object
+      required:
+      - id
+      - file_item_id
+      - account_id
+      - remote_id
+      - position
+      title: FileNodeOut
+    FileOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        name:
+          type: string
+          title: Name
+        size:
+          type: integer
+          title: Size
+        checksum:
+          type: string
+          title: Checksum
+        replication:
+          type: string
+          title: Replication
+          default: low
+        folder:
+          type: string
+          title: Folder
+          default: ''
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - name
+      - size
+      - checksum
+      - created_at
+      title: FileOut
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    LoginRequest:
+      properties:
+        username:
+          type: string
+          title: Username
+        password:
+          type: string
+          title: Password
+      type: object
+      required:
+      - username
+      - password
+      title: LoginRequest
+    MessageResponse:
       properties:
         ok:
           type: boolean
+          title: Ok
           default: true
         message:
           type: string
-    Error:
-      type: object
-      properties:
-        detail:
-          type: string
-    AccountCreate:
-      type: object
-      required: [driver, host, login]
-      properties:
-        driver:
-          type: string
-          enum: [ftp, ftps, sftp, imap, webdav, s3, vk, smb]
-          description: |
-            Тип хранилища. Обязательные поля зависят от типа: для
-            ftp/ftps/sftp/imap/webdav/s3 — host и login; для vk — только
-            login (access_token), host/port не используются; для smb —
-            host, login и path (имя общего ресурса, share).
-        label:
-          type: string
+          title: Message
           default: ''
-        host:
+      type: object
+      title: MessageResponse
+    RegisterRequest:
+      properties:
+        username:
           type: string
-        port:
-          type: integer
-          default: 0
-        login:
-          type: string
+          maxLength: 128
+          minLength: 1
+          title: Username
+          description: E-mail пользователя
         password:
           type: string
-          default: ''
-          description: Пароль от FTP/FTPS/SFTP/IMAP/WebDAV/S3, для vk не используется
-        path:
-          type: string
-          default: ''
-        enabled:
-          type: boolean
-          default: true
-    AccountUpdate:
+          maxLength: 256
+          minLength: 6
+          title: Password
       type: object
+      required:
+      - username
+      - password
+      title: RegisterRequest
+    ResetPasswordRequest:
       properties:
-        label:
+        username:
           type: string
-          nullable: true
-        host:
-          type: string
-          nullable: true
-        port:
-          type: integer
-          nullable: true
-        login:
-          type: string
-          nullable: true
-        password:
-          type: string
-          nullable: true
-        path:
-          type: string
-          nullable: true
-        enabled:
-          type: boolean
-          nullable: true
-    AccountOut:
+          title: Username
+          description: E-mail
       type: object
-      required: [id, driver, label, host, port, login, path, enabled, created_at]
-      properties:
-        id:
-          type: integer
-        driver:
-          type: string
-          enum: [ftp, ftps, sftp, imap, webdav, s3, vk, smb]
-        label:
-          type: string
-        host:
-          type: string
-        port:
-          type: integer
-        login:
-          type: string
-        path:
-          type: string
-        enabled:
-          type: boolean
-        created_at:
-          type: string
-          format: date-time
-        nodes_count:
-          type: integer
-          default: 0
-    FileOut:
-      type: object
-      required: [id, name, size, checksum, created_at]
-      properties:
-        id:
-          type: integer
-        name:
-          type: string
-        size:
-          type: integer
-        checksum:
-          type: string
-        replication:
-          type: string
-          enum: [low, medium, high]
-          default: low
-        created_at:
-          type: string
-          format: date-time
-    FileNodeOut:
-      type: object
-      required: [id, file_item_id, account_id, remote_id, position]
-      properties:
-        id:
-          type: integer
-        file_item_id:
-          type: integer
-        account_id:
-          type: integer
-        remote_id:
-          type: string
-        position:
-          type: integer
-    UploadAccepted:
-      type: object
-      required: [task_id]
-      properties:
-        task_id:
-          type: integer
-          description: Идентификатор фоновой задачи загрузки
-        status:
-          type: string
-          default: pending
-    UploadTaskOut:
-      type: object
-      required: [task_id, status, name, created_at]
-      properties:
-        task_id:
-          type: integer
-        status:
-          type: string
-          enum: [pending, running, done, failed]
-        name:
-          type: string
-        replication:
-          type: string
-          enum: [low, medium, high]
-          default: low
-        processed_chunks:
-          type: integer
-          default: 0
-        file_item_id:
-          type: integer
-          nullable: true
-        error:
-          type: string
-          default: ""
-        created_at:
-          type: string
-          format: date-time
-    SettingsUpdate:
-      type: object
-      description: Частичное обновление runtime-настроек (только редактируемые поля)
-      properties:
-        rate_limit_max:
-          type: integer
-          minimum: 1
-          maximum: 10000
-        rate_limit_window:
-          type: integer
-          minimum: 1
-          maximum: 86400
-        token_ttl_seconds:
-          type: integer
-          minimum: 60
-        code_ttl_seconds:
-          type: integer
-          minimum: 60
-        chunk_size:
-          type: integer
-          minimum: 65536
-        upload_workers:
-          type: integer
-          minimum: 1
-          maximum: 64
-        max_active_uploads_per_user:
-          type: integer
-          minimum: 1
-          maximum: 1000
-          description: |
-            Максимум одновременно активных загрузок на одного пользователя
-            (задач в статусе pending/running).
-        verify_account_on_save:
-          type: boolean
-          description: |
-            Проверять подключение к хранилищу при сохранении аккаунта
-            (POST/PATCH /api/accounts). По умолчанию true.
-        smtp_host:
-          type: string
-        smtp_port:
-          type: integer
-          minimum: 1
-          maximum: 65535
-        smtp_user:
-          type: string
-        smtp_password:
-          type: string
-        smtp_from:
-          type: string
+      required:
+      - username
+      title: ResetPasswordRequest
     SectionOut:
-      type: object
-      required: [key, title, fields]
       properties:
         key:
           type: string
+          title: Key
         title:
           type: string
+          title: Title
         fields:
-          type: array
           items:
+            additionalProperties: true
             type: object
-    SettingsOut:
+          type: array
+          title: Fields
       type: object
-      required: [sections]
+      required:
+      - key
+      - title
+      - fields
+      title: SectionOut
+      description: Один смысловой раздел настроек (для отображения в группе форм).
+    SettingsOut:
       properties:
         sections:
-          type: array
           items:
             $ref: '#/components/schemas/SectionOut'
+          type: array
+          title: Sections
         requires_restart:
           type: boolean
+          title: Requires Restart
           default: false
+      type: object
+      required:
+      - sections
+      title: SettingsOut
+      description: 'Текущие runtime-настройки, сгруппированные по смыслу.
+
+
+        Секреты (rsa_*, master_key, db_password, smtp_password) не возвращаются.'
+    SettingsUpdate:
+      properties:
+        rate_limit_max:
+          anyOf:
+          - type: integer
+            maximum: 10000.0
+            minimum: 1.0
+          - type: 'null'
+          title: Rate Limit Max
+        rate_limit_window:
+          anyOf:
+          - type: integer
+            maximum: 86400.0
+            minimum: 1.0
+          - type: 'null'
+          title: Rate Limit Window
+        token_ttl_seconds:
+          anyOf:
+          - type: integer
+            maximum: 31536000.0
+            minimum: 60.0
+          - type: 'null'
+          title: Token Ttl Seconds
+        code_ttl_seconds:
+          anyOf:
+          - type: integer
+            maximum: 86400.0
+            minimum: 60.0
+          - type: 'null'
+          title: Code Ttl Seconds
+        chunk_size:
+          anyOf:
+          - type: integer
+            minimum: 65536.0
+          - type: 'null'
+          title: Chunk Size
+        upload_workers:
+          anyOf:
+          - type: integer
+            maximum: 64.0
+            minimum: 1.0
+          - type: 'null'
+          title: Upload Workers
+        max_active_uploads_per_user:
+          anyOf:
+          - type: integer
+            maximum: 1000.0
+            minimum: 1.0
+          - type: 'null'
+          title: Max Active Uploads Per User
+        max_active_ops_per_user:
+          anyOf:
+          - type: integer
+            maximum: 1000.0
+            minimum: 1.0
+          - type: 'null'
+          title: Max Active Ops Per User
+        verify_account_on_save:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Verify Account On Save
+        smtp_host:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Smtp Host
+        smtp_port:
+          anyOf:
+          - type: integer
+            maximum: 65535.0
+            minimum: 1.0
+          - type: 'null'
+          title: Smtp Port
+        smtp_user:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Smtp User
+        smtp_password:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Smtp Password
+        smtp_from:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Smtp From
+      type: object
+      title: SettingsUpdate
+      description: 'Частичное обновление runtime-настроек (только редактируемые поля).
+
+
+        Все поля опциональны: применяются только переданные. Валидация значений
+
+        (диапазоны) наследуется от AppSettings через Field.'
+    UploadAccepted:
+      properties:
+        task_id:
+          type: integer
+          title: Task Id
+        status:
+          type: string
+          title: Status
+          default: pending
+      type: object
+      required:
+      - task_id
+      title: UploadAccepted
+      description: 'Ответ на приём файла: задача принята, обработка идёт фоном.'
+    UploadTaskOut:
+      properties:
+        task_id:
+          type: integer
+          title: Task Id
+        status:
+          type: string
+          title: Status
+        name:
+          type: string
+          title: Name
+        replication:
+          type: string
+          title: Replication
+          default: low
+        processed_chunks:
+          type: integer
+          title: Processed Chunks
+          default: 0
+        file_item_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: File Item Id
+        error:
+          type: string
+          title: Error
+          default: ''
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - task_id
+      - status
+      - name
+      - created_at
+      title: UploadTaskOut
+      description: Состояние фоновой задачи загрузки.
+    UserOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        username:
+          type: string
+          title: Username
+        is_admin:
+          type: boolean
+          title: Is Admin
+          default: false
+        banned:
+          type: boolean
+          title: Banned
+          default: false
+        banned_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Banned At
+        banned_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Banned Until
+        email_confirmed:
+          type: boolean
+          title: Email Confirmed
+          default: true
+        must_change_password:
+          type: boolean
+          title: Must Change Password
+          default: false
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - username
+      - created_at
+      title: UserOut
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    VerifyEmailRequest:
+      properties:
+        username:
+          type: string
+          title: Username
+          description: E-mail
+        code:
+          type: string
+          maxLength: 6
+          minLength: 6
+          title: Code
+          description: Код из письма
+      type: object
+      required:
+      - username
+      - code
+      title: VerifyEmailRequest
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer
+servers:
+- url: http://127.0.0.1:8000
+  description: Локальный сервер по умолчанию
+tags:
+- name: auth
+  description: Регистрация, вход и управление токенами
+- name: accounts
+  description: Учётные записи внешних хранилищ
+- name: files
+  description: Файлы в децентрализованном хранилище
+- name: admin
+  description: Администрирование (баны пользователей)

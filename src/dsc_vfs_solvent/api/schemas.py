@@ -105,6 +105,7 @@ class FileOut(BaseModel):
     size: int
     checksum: str
     replication: str = "low"
+    folder: str = ""
     created_at: dt.datetime
 
 
@@ -123,6 +124,26 @@ class UploadAccepted(BaseModel):
 
     task_id: int
     status: str = "pending"
+
+
+class BulkFilesRequest(BaseModel):
+    """Тело пакетной операции: список идентификаторов файлов."""
+
+    file_ids: list[int] = Field(default_factory=list, description="Список ID файлов")
+
+
+class BulkReplicateRequest(BulkFilesRequest):
+    """Пакетное изменение уровня репликации группы файлов."""
+
+    level: str = Field(default="medium", description="Целевой уровень репликации")
+
+
+class BulkResult(BaseModel):
+    """Результат пакетной операции."""
+
+    ok: int = 0
+    failed: int = 0
+    errors: dict[str, str] = Field(default_factory=dict)  # file_id -> ошибка
 
 
 class UploadTaskOut(BaseModel):
@@ -153,6 +174,7 @@ ADMIN_EDITABLE_FIELDS = frozenset({
     "chunk_size",
     "upload_workers",
     "max_active_uploads_per_user",
+    "max_active_ops_per_user",
     "verify_account_on_save",
     "smtp_host",
     "smtp_port",
@@ -176,6 +198,7 @@ class SettingsUpdate(BaseModel):
     chunk_size: int | None = Field(default=None, ge=64 * 1024)
     upload_workers: int | None = Field(default=None, ge=1, le=64)
     max_active_uploads_per_user: int | None = Field(default=None, ge=1, le=1000)
+    max_active_ops_per_user: int | None = Field(default=None, ge=1, le=1000)
     verify_account_on_save: bool | None = None
     smtp_host: str | None = Field(default=None, max_length=255)
     smtp_port: int | None = Field(default=None, ge=1, le=65_535)

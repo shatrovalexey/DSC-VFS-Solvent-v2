@@ -340,6 +340,7 @@ class StorageManager:
         user_id: int,
         size: int | None = None,
         replication: str = "low",
+        folder: str = "",
         progress_cb: Callable[[int], None] | None = None,
     ) -> int:
         """Сохранить поток байтов в децентрализованное хранилище.
@@ -351,7 +352,8 @@ class StorageManager:
 
         `replication` — уровень репликации частей (high/medium/low). Если
         отличен от "low", каждая часть дублируется на несколько включённых
-        аккаунтов (см. `_replicas_for`).
+        аккаунтов (см. `_replicas_for`). `folder` — папка хранилища
+        (пусто — корень); задаётся в FileItem.
         """
         accounts = self._enabled_accounts(user_id)
         checksum = hashlib.sha256()
@@ -364,6 +366,7 @@ class StorageManager:
                 size=size or 0,
                 checksum="",
                 replication=replication,
+                folder=folder,
             )
             session.add(item)
             session.flush()

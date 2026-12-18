@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import create_engine, delete, func, select
+from sqlalchemy import create_engine, delete, func, select, text
 from sqlalchemy.engine import Engine, URL
 from sqlalchemy.exc import DBAPIError, DisconnectionError, InterfaceError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
@@ -169,6 +169,18 @@ class Database:
         При потере соединения операция повторяется.
         """
         self._retry_connection_errors(Base.metadata.create_all, self.engine)
+
+    def ping(self) -> bool:
+        """Проверить готовность БД лёгким запросом (SELECT 1).
+
+        Возвращает True, если база доступна, иначе False (для healthcheck).
+        """
+        try:
+            with self.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return True
+        except Exception:  # noqa: BLE001
+            return False
 
     # -- Внутренние хелперы (DRY) -----------------------------------------
 
@@ -440,17 +452,37 @@ class Database:
             )
 
     def list_files(
-        self, user_id: int, limit: int = 100, offset: int = 0
+        self, user_id: int, limit: int = 100, offset: int = 0,
+        folder: str | None = None,
     ) -> list[FileItem]:
+        """Список файлов пользователя, опционально фильтрованных по папке."""
         with self.session() as s:
             stmt = (
                 select(FileItem)
                 .where(FileItem.user_id == user_id)
-                .order_by(FileItem.created_at.desc())
+            )
+            if folder is not None:
+                stmt = stmt.where(FileItem.folder == folder)
+            stmt = (
+                stmt.order_by(FileItem.created_at.desc())
                 .limit(limit)
                 .offset(offset)
             )
             return list(s.scalars(stmt))
+
+    def list_folders(self, user_id: int) -> list[str]:
+        """Все папки пользователя (непустые, без дублей)."""
+        with self.session() as s:
+            rows = s.execute(
+                select(FileItem.folder)
+                .where(
+                    FileItem.user_id == user_id,
+                    FileItem.folder != "",
+                )
+                .distinct()
+                .order_by(FileItem.folder)
+            ).all()
+            return [r[0] for r in rows]
 
     def file_item(self, file_id: int, user_id: int) -> FileItem | None:
         return self._get_owned(FileItem, file_id, user_id)

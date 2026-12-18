@@ -193,8 +193,10 @@ class FileItem(Base):
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    # Имя файла (как ��охранено пользователем).
+    # Имя файла (как сохранено пользователем).
     name: Mapped[str] = mapped_column(String(4096), nullable=False, index=True)
+    # Папка/путь внутри хранилища ("work/reports", пусто — корень).
+    folder: Mapped[str] = mapped_column(String(1024), default="", nullable=False, index=True)
     # Размер файла в байтах.
     size: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # SHA-256 контрольная сумма содержимого файла (для проверки целостности).

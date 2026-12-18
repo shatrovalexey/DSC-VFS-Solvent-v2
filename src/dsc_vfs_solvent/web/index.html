@@ -95,6 +95,13 @@
                 <option value="medium">Надёжность: важный (копии на 1/4)</option>
                 <option value="high">Надёжность: критичный (копии на все)</option>
               </select>
+              <input
+                v-model.trim="uploadFolder"
+                type="text"
+                class="input"
+                placeholder="Папка (необязательно)"
+                aria-label="Папка загрузки"
+              >
               <button type="submit" class="btn" :disabled="uploading">
                 {{ uploading ? 'Загрузка…' : 'Загрузить' }}
               </button>
@@ -128,12 +135,44 @@
             </div>
             <button type="button" class="btn btn--secondary" @click="loadFiles">Обновить</button>
           </div>
+
+          <!-- Навигация по папкам -->
+          <div v-if="folders.length || currentFolder" class="panel panel--nested">
+            <div class="form-row">
+              <span class="muted">Папка:</span>
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                :class="{ 'btn--active': !currentFolder }"
+                @click="goFolder('')"
+              >Корень</button>
+              <button
+                v-for="folder in folders"
+                :key="folder"
+                type="button"
+                class="btn btn--ghost btn--sm"
+                :class="{ 'btn--active': currentFolder === folder }"
+                @click="goFolder(folder)"
+              >{{ folder }}</button>
+            </div>
+          </div>
+
           <div v-if="files.length" class="table-wrap">
+            <div v-if="selectedIds.length" class="form-row bulk-bar">
+              <span class="muted">Выбрано: {{ selectedIds.length }}</span>
+              <button type="button" class="btn btn--secondary btn--sm" @click="selectedIds = []">Снять</button>
+              <button type="button" class="btn btn--secondary btn--sm" @click="bulkReplicate">Изменить надёжность</button>
+              <button type="button" class="btn btn--danger btn--sm" @click="bulkDelete">Удалить</button>
+            </div>
             <table class="table">
               <thead>
                 <tr>
+                  <th style="width: 2rem">
+                    <input type="checkbox" :checked="selectedIds.length === files.length && files.length > 0" @change="toggleSelectAll" aria-label="Выбрать все">
+                  </th>
                   <th>ID</th>
                   <th>Имя</th>
+                  <th>Папка</th>
                   <th>Размер</th>
                   <th>Надёжность</th>
                   <th>Дата</th>
@@ -142,8 +181,10 @@
               </thead>
               <tbody>
                 <tr v-for="f in files" :key="f.id">
+                  <td><input type="checkbox" :checked="selectedIds.includes(f.id)" @change="toggleSelect(f.id)" :aria-label="'Выбрать ' + f.name"></td>
                   <td>{{ f.id }}</td>
                   <td>{{ f.name }}</td>
+                  <td class="muted">{{ f.folder || '—' }}</td>
                   <td>{{ formatSize(f.size) }}</td>
                   <td><span class="badge" :class="replBadgeClass(f.replication)">{{ replLabel(f.replication) }}</span></td>
                   <td>{{ new Date(f.created_at).toLocaleString() }}</td>

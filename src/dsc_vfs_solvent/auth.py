@@ -17,9 +17,12 @@ import secrets
 
 from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.db import Database
+from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.mailer import send_code
-from dsc_vfs_solvent.models import User
+from dsc_vfs_solvent.models import Account, User
 from dsc_vfs_solvent.settings import AppSettings
+
+log = get_logger(__name__)
 
 
 class AuthError(RuntimeError):
@@ -163,28 +166,88 @@ def change_password(
     return user
 
 
-def reset_password(db: Database, settings: AppSettings, username: str) -> None:
+def reset_password(
+    db: Database, settings: AppSettings, username: str, old_user_key: str | None = None
+) -> None:
     """Восстановление пароля: сгенерировать случайный и отправить на e-mail.
 
     Новый пароль сразу становится действующим, а пользователь обязан сменить
     его при следующем входе (must_change_password=True). Так как старый ключ
     пользователя обёрнут старым паролем, при восстановлении генерируется
-    новый ключ — пароли аккаунтов хранилищ нужно будет ввести заново.
+    новый ключ.
+
+    Если передан `old_user_key` (старый ключ пользователя, сохранённый
+    клиентом в localStorage и пришедший в X-VFS-Key), пароли аккаунтов
+    хранилищ НЕ теряются: они расшифровываются старым ключом и заново
+    шифруются новым ключом пользователя. Без `old_user_key` — как раньше,
+    пароли аккаунтов нужно вводить заново.
     """
     user = db.get_user_by_username(username.strip().lower())
     if user is None:
         # Не раскрываем, существует ли пользователь.
         return
     new_password = generate_random_password()
-    new_key_cipher = crypto.wrap_user_key(crypto.generate_user_key(), new_password)
+    new_user_key = crypto.generate_user_key()
+    new_key_cipher = crypto.wrap_user_key(new_user_key, new_password)
     with db.session() as session:
         db_user = session.get(User, user.id)
         db_user.password_hash = crypto.hash_password(new_password)
         db_user.key_cipher = new_key_cipher
         db_user.must_change_password = True
         db_user.email_confirmed = True
+
+    # Перешифровка паролей аккаунтов старым ключом, если он передан.
+    if old_user_key:
+        _reencrypt_account_passwords(db, user.id, old_user_key, new_user_key)
+    elif _has_account_passwords(db, user.id):
+        log.info("Пароли аккаунтов пользователя id=%s не перешифрованы (нет старого ключа)", user.id)
+
     # Отправляем временный пароль на e-mail (лог-режим печатает в консоль).
     send_code(settings, user.username, new_password, "reset_password")
+
+
+def _has_account_passwords(db: Database, user_id: int) -> bool:
+    """Есть ли у пользователя аккаунты с паролями."""
+    accounts = db.list_accounts(user_id)
+    return any(a.password_cipher for a in accounts)
+
+
+def _reencrypt_account_passwords(
+    db: Database, user_id: int, old_user_key: str, new_user_key: str
+) -> None:
+    """Перешифровать пароли всех аккаунтов пользователя новым ключом.
+
+    Каждый пароль аккаунта расшифровывается старым user_key и зашивается
+    новым. Если какой-то пароль расшифровать не удалось (например, ключ
+    не подходит), он остаётся нетронутым — пользователь введёт его заново.
+    """
+    accounts = db.list_accounts(user_id)
+    reencrypted = 0
+    with db.session() as session:
+        for account in accounts:
+            if not account.password_cipher:
+                continue
+            try:
+                plain = crypto.decrypt_account_password(
+                    account.password_cipher, old_user_key
+                )
+            except Exception:  # noqa: BLE001
+                log.warning(
+                    "Не удалось расшифровать пароль аккаунта id=%s при перешифровке",
+                    account.id,
+                )
+                continue
+            db_account = session.get(Account, account.id)
+            if db_account is None:
+                continue
+            db_account.password_cipher = crypto.encrypt_account_password(
+                plain, new_user_key
+            )
+            reencrypted += 1
+    if reencrypted:
+        log.info(
+            "Перешифрованы пароли %s аккаунтов пользователя id=%s", reencrypted, user_id
+        )
 
 
 def delete_account(db: Database, user_id: int) -> None:

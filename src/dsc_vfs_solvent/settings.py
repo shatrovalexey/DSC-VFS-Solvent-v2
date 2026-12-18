@@ -42,6 +42,10 @@ class AppSettings(BaseModel):
     # (задач в статусе pending/running). Защита от неограниченного запуска
     # фоновых задач одним пользователем.
     max_active_uploads_per_user: int = Field(default=5, ge=1, le=1000)
+    # Максимальное число одновременно выполняющих «тяжёлых» файловых операций
+    # на одного пользователя (replicate/dereplicate/migrate). Защита пула
+    # соединений хранилищ и БД от перегрузки тяжёлыми операциями.
+    max_active_ops_per_user: int = Field(default=4, ge=1, le=1000)
     # Ограничение частоты запросов к эндпоинтам аутентификации:
     # максимум rate_limit_max событий (по IP или e-mail) за rate_limit_window
     # секунд — защита от brute-force и перебора кодов.
@@ -150,6 +154,7 @@ class AppSettings(BaseModel):
             "LOG_BACKUP_COUNT": "log_backup_count",
             "UPLOAD_WORKERS": "upload_workers",
             "MAX_ACTIVE_UPLOADS_PER_USER": "max_active_uploads_per_user",
+            "MAX_ACTIVE_OPS_PER_USER": "max_active_ops_per_user",
             "RATE_LIMIT_MAX": "rate_limit_max",
             "RATE_LIMIT_WINDOW": "rate_limit_window",
             "TOKEN_TTL_SECONDS": "token_ttl_seconds",

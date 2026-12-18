@@ -26,7 +26,7 @@ def _get_version() -> str:
 
             return version("dsc-vfs-solvent")
         except Exception:
-            return "2.10.0"
+            return "2.11.0"
 
 
 __version__ = _get_version()
