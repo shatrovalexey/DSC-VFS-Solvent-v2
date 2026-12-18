@@ -144,10 +144,13 @@ class AppSettings(BaseModel):
 
         Сервер всегда работает по HTTPS, поэтому сертификат обязателен.
         Генерируется в каталоге данных и может быть скачан в веб-интерфейсе.
+        Также гарантируется наличие CA для выпуска клиентских сертификатов (mTLS).
         """
-        from dsc_vfs_solvent import tls
+        from dsc_vfs_solvent import mtls, tls
 
         tls.ensure_certificate(self.data_dir, self.tls_san_hosts(), overwrite=False)
+        # CA для клиентских сертификатов mTLS (нужен и для nginx-проверки).
+        mtls.MTLSStore(self.data_dir).ensure_ca()
 
     @classmethod
     def load(cls, path: Path | None = None) -> "AppSettings":

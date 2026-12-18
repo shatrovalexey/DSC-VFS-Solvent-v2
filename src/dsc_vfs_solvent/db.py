@@ -21,6 +21,7 @@ from dsc_vfs_solvent.models import (
     Account,
     AuthToken,
     Base,
+    ClientCertificate,
     FileItem,
     FileNode,
     Folder,
@@ -220,6 +221,10 @@ class Database:
     def get_user_by_username(self, username: str) -> User | None:
         with self.session() as s:
             return s.scalar(select(User).where(User.username == username))
+
+    def get_user_by_id(self, user_id: int) -> User | None:
+        """Пользователь по первичному ключу."""
+        return self.get(User, user_id)
 
     def create_user(
         self,
@@ -1166,3 +1171,84 @@ class Database:
                     .limit(limit)
                 )
             )
+
+    # -- Клиентские сертификаты (mTLS WebDAV) -------------------------------
+
+    def create_client_certificate(
+        self,
+        user_id: int,
+        fingerprint: str,
+        user_key_cipher: str,
+        label: str = "",
+        expires_at: dt.datetime | None = None,
+    ) -> ClientCertificate:
+        """Зарегистрировать выданный клиентский сертификат в БД."""
+        if expires_at is None:
+            expires_at = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=825)
+        with self.session() as s:
+            cert = ClientCertificate(
+                user_id=user_id,
+                fingerprint=fingerprint,
+                user_key_cipher=user_key_cipher,
+                label=label,
+                expires_at=expires_at,
+            )
+            s.add(cert)
+            s.flush()
+            s.refresh(cert)
+            return cert
+
+    def client_certificate_by_fingerprint(
+        self, fingerprint: str
+    ) -> ClientCertificate | None:
+        """Активный (не отозванный) клиентский сертификат по отпечатку.
+
+        Используется при авторизации WebDAV по предъявленному сертификату
+        (mTLS). Просроченные и отозванные не возвращаются.
+        """
+        with self.session() as s:
+            now = dt.datetime.now(dt.timezone.utc)
+            return s.scalar(
+                select(ClientCertificate).where(
+                    ClientCertificate.fingerprint == fingerprint,
+                    ClientCertificate.revoked == False,  # noqa: E712
+                    ClientCertificate.expires_at > now,
+                )
+            )
+
+    def client_certificate_owned(
+        self, cert_id: int, user_id: int
+    ) -> ClientCertificate | None:
+        """Сертификат по id, принадлежащий пользователю."""
+        with self.session() as s:
+            return s.scalar(
+                select(ClientCertificate).where(
+                    ClientCertificate.id == cert_id,
+                    ClientCertificate.user_id == user_id,
+                )
+            )
+
+    def list_client_certificates(self, user_id: int) -> list[ClientCertificate]:
+        """Все клиентские сертификаты пользователя (новые первыми)."""
+        with self.session() as s:
+            return list(
+                s.scalars(
+                    select(ClientCertificate)
+                    .where(ClientCertificate.user_id == user_id)
+                    .order_by(ClientCertificate.issued_at.desc())
+                )
+            )
+
+    def revoke_client_certificate(self, cert_id: int, user_id: int) -> bool:
+        """Отозвать клиентский сертификат владельца."""
+        with self.session() as s:
+            cert = s.scalar(
+                select(ClientCertificate).where(
+                    ClientCertificate.id == cert_id,
+                    ClientCertificate.user_id == user_id,
+                )
+            )
+            if cert is None:
+                return False
+            cert.revoked = True
+            return True

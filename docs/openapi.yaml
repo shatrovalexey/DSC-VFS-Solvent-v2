@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
   description: REST API клиента децентрализованного хранения данных
-  version: 2.21.0
+  version: 2.22.0
 paths:
   /api/auth/register:
     post:
@@ -1410,42 +1410,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/webdav/certificate:
-    get:
-      tags:
-      - webdav
-      summary: Download Certificate
-      description: Скачать публичный TLS-сертификат сервера (PEM) для доверия WebDAV.
-      operationId: download_certificate_api_webdav_certificate_get
-      parameters:
-      - name: download
-        in: query
-        required: false
-        schema:
-          type: boolean
-          description: Скачать как файл
-          default: true
-          title: Download
-        description: Скачать как файл
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            text/plain:
-              schema:
-                type: string
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/webdav/certificate/status:
     get:
       tags:
       - webdav
       summary: Certificate Status
-      description: Информация о включённом HTTPS и адресе монтирования WebDAV.
+      description: Информация об HTTPS и адресе монтирования WebDAV.
       operationId: certificate_status_api_webdav_certificate_status_get
       responses:
         '200':
@@ -1456,6 +1426,120 @@ paths:
                 additionalProperties: true
                 type: object
                 title: Response Certificate Status Api Webdav Certificate Status Get
+  /api/webdav/client-cert:
+    post:
+      tags:
+      - webdav
+      summary: Issue Client Cert
+      description: Выпустить личный клиентский сертификат для mTLS-входа в WebDAV
+        (вместо пароля). Требует ключа пользователя (X-VFS-Key), который привязывается
+        к сертификату.
+      operationId: issue_client_cert_api_webdav_client_cert_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientCertIssueRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientCertIssued'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/webdav/client-certs:
+    get:
+      tags:
+      - webdav
+      summary: List Client Certs
+      description: Список клиентских сертификатов пользователя (для mTLS WebDAV).
+      operationId: list_client_certs_api_webdav_client_certs_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ClientCertOut'
+                type: array
+                title: Response List Client Certs Api Webdav Client Certs Get
+      security:
+      - HTTPBearer: []
+  /api/webdav/client-cert/{cert_id}/download:
+    get:
+      tags:
+      - webdav
+      summary: Download Client Cert
+      description: Скачать клиентский сертификат (PKCS#12) для импорта в клиент.
+      operationId: download_client_cert_api_webdav_client_cert__cert_id__download_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: cert_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Cert Id
+      responses:
+        '200':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/webdav/client-cert/{cert_id}:
+    delete:
+      tags:
+      - webdav
+      summary: Revoke Client Cert
+      description: Отозвать клиентский сертификат (перестанет пускать в WebDAV).
+      operationId: revoke_client_cert_api_webdav_client_cert__cert_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: cert_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Cert Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                title: Response Revoke Client Cert Api Webdav Client Cert  Cert Id  Delete
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     AccountCreate:
@@ -1668,6 +1752,67 @@ components:
       - old_password
       - new_password
       title: ChangePasswordRequest
+    ClientCertIssueRequest:
+      properties:
+        label:
+          type: string
+          maxLength: 128
+          title: Label
+          description: Подпись/имя сертификата
+          default: ''
+      type: object
+      title: ClientCertIssueRequest
+      description: Запрос на выпуск клиентского сертификата.
+    ClientCertIssued:
+      properties:
+        id:
+          type: integer
+          title: Id
+        fingerprint:
+          type: string
+          title: Fingerprint
+          default: ''
+        message:
+          type: string
+          title: Message
+          default: ''
+      type: object
+      required:
+      - id
+      title: ClientCertIssued
+      description: Ответ о выпущенном сертификате (для перехода к скачиванию).
+    ClientCertOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        fingerprint:
+          type: string
+          title: Fingerprint
+          default: ''
+        label:
+          type: string
+          title: Label
+          default: ''
+        revoked:
+          type: boolean
+          title: Revoked
+          default: false
+        issued_at:
+          type: string
+          format: date-time
+          title: Issued At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+      type: object
+      required:
+      - id
+      - issued_at
+      - expires_at
+      title: ClientCertOut
+      description: Клиентский сертификат для mTLS-входа в WebDAV (ответ владельцу).
     DeleteAccountRequest:
       properties:
         password:

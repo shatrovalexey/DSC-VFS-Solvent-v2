@@ -15,10 +15,10 @@
 Авторизация — HTTP Basic: username = e-mail, password = пароль пользователя
 (проверяется через crypto.verify_password). Никаких Bearer-токенов.
 
-Замечание о user_key: операции записи (PUT) требуют ключа пользователя для
-расшифровки паролей аккаунтов. Ключ берётся из кэша keyring; если его нет
-(пользователь ни разу не логинился через веб с передачей X-VFS-Key), запись
-возвращает 500. Чтение (GET/PROPFIND) ключа не требует.
+Чтение/запись файлов (PUT/GET/DELETE) используют ключ пользователя, который
+восстанавливается из `user.key_cipher` паролем прямо при авторизации. Поэтому
+WebDAV полностью независим от веб-входа: не требуется ни Bearer-токен, ни
+предварительная передача `X-VFS-Key` через браузер.
 """
 
 from __future__ import annotations
@@ -87,19 +87,75 @@ class WebDAVDispatch:
         user = self.db.get_user_by_username(userpart.strip().lower())
         if user is None or not crypto.verify_password(password, user.password_hash):
             return False
+        self._store_user(user, password=password)
+        return True
+
+    def _auth_client_cert(self, cert_pem: str | None) -> bool:
+        """Авторизовать пользователя по клиентскому сертификату (mTLS).
+
+        nginx (удостоверившийся в сертификате) передаёт PEM-сертификат
+        клиента в заголовке. Сервер вычисляет SHA-256 отпечаток, находит
+        привязанный к нему user_key в БД и входит без пароля.
+        """
+        if not cert_pem:
+            return False
+        from dsc_vfs_solvent.mtls import fingerprint_of_pem
+
+        # nginx передаёт $ssl_client_escaped_cert в URL-экранированном виде.
+        if "%0A" in cert_pem or "%" in cert_pem:
+            cert_pem = urllib.parse.unquote(cert_pem)
+        fingerprint = fingerprint_of_pem(cert_pem)
+        if fingerprint is None:
+            return False
+        cert = self.db.client_certificate_by_fingerprint(fingerprint)
+        if cert is None:
+            return False
+        user = self.db.get_user_by_id(cert.user_id)
+        if user is None:
+            return False
+        # Расшифровать привязанный user_key серверным master-ключом.
+        try:
+            user_key = crypto.decrypt_node_password(
+                cert.user_key_cipher, self.settings.master_key
+            )
+        except Exception:
+            user_key = None
         self.user_id = user.id
         self.username = user.username
-        # Ключ пользователя для операций записи — из кэша.
-        self.user_key = UserKeyStore(
-            private_key_pem=self.settings.rsa_private_pem,
-            public_key_pem=self.settings.rsa_public_pem,
-        ).get(user.id)
+        self.user_key = user_key
         self.manager = (
             build_storage_manager(self.settings, self.db, self.user_key)
             if self.user_key
             else None
         )
         return True
+
+    def _store_user(self, user, password: str) -> None:
+        """Зафиксировать user_id/username/user_key для авторизованного пользователя."""
+        self.user_id = user.id
+        self.username = user.username
+        # Ключ восстанавливается из `key_cipher` паролем — независимо от
+        # веб-входа. Записывается в общий keyring для остальных подсистем.
+        store = UserKeyStore(
+            private_key_pem=self.settings.rsa_private_pem,
+            public_key_pem=self.settings.rsa_public_pem,
+        )
+        user_key = None
+        if user.key_cipher:
+            try:
+                user_key = crypto.unwrap_user_key(user.key_cipher, password)
+            except Exception:
+                user_key = None
+        if user_key is not None:
+            store.set(self.user_id, user_key)
+            self.user_key = user_key
+        else:
+            self.user_key = None
+        self.manager = (
+            build_storage_manager(self.settings, self.db, self.user_key)
+            if self.user_key
+            else None
+        )
 
     # -- 404 / 405 ---------------------------------------------------------
 
@@ -380,7 +436,13 @@ def _dispatch(
     # отвечаем без авторизации.
     if method == "OPTIONS":
         return d.options()
-    if not d._auth_basic_ok(auth):
+    # Авторизация: сначала по клиентскому сертификату (mTLS, приходит от
+    # nginx в заголовке X-SSL-Client-Cert), затем по Basic-паролю.
+    cert_pem = headers.get("x-ssl-client-cert") or headers.get("X-SSL-Client-Cert")
+    authed = d._auth_client_cert(cert_pem) if cert_pem else False
+    if not authed:
+        authed = d._auth_basic_ok(auth)
+    if not authed:
         resp = Response(status_code=401)
         resp.headers["WWW-Authenticate"] = 'Basic realm="dsc-vfs-solvent"'
         return resp

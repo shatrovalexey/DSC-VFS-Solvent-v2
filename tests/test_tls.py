@@ -44,17 +44,8 @@ def test_certificate_status_enabled(isolated_client):
     assert r.status_code == 200
     data = r.json()
     assert data["enabled"] is True
-    assert data["certificate_available"] is True
     assert data["dav_url"].startswith("https")
     assert data["dav_url"].endswith("/dav")
-
-
-def test_download_certificate_returns_pem(isolated_client):
-    """Скачивание возвращает PEM-сертификат (disposition attachment)."""
-    r = isolated_client.get("/api/webdav/certificate")
-    assert r.status_code == 200
-    assert r.text.startswith("-----BEGIN CERTIFICATE-----")
-    assert "attachment" in r.headers.get("content-disposition", "")
 
 
 def test_ensure_certificate_generates_pem(tmp_path):

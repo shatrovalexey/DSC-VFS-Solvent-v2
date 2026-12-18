@@ -69,3 +69,23 @@ def test_delete_missing_404(client, user):
     """DELETE отсутствующего пути — 404."""
     r = client.request("DELETE", "/dav/does-not-exist", headers=_headers(user["email"]))
     assert r.status_code == 404
+
+
+def test_basic_auth_restores_user_key_independent_of_web(client, user):
+    """WebDAV восстанавливает user_key из пароля без веб-входа/X-VFS-Key.
+
+    Ключ пользователя хранится в БД зашифрованным паролем (key_cipher).
+    При Basic-авторизации сервер разворачивает его сам, поэтому WebDAV-клиент
+    может читать/писать файлы независимо от веб-сессии. До этого без передачи
+    X-VFS-Key через браузер менеджер хранилища был бы None.
+    """
+    from dsc_vfs_solvent.api.deps import app_state
+    from dsc_vfs_solvent.api.webdav_routes import WebDAVDispatch
+
+    # Пользователь не передал X-VFS-Key — только Basic-пароль.
+    d = WebDAVDispatch(app_state.db, app_state.settings, None, 0, "")
+    basic = "Basic " + base64.b64encode(f"{user['email']}:secret-pass-123".encode()).decode()
+    assert d._auth_basic_ok(basic) is True
+    # Ключ восстановлен независимо от веб-входа → менеджер для чтения/записи готов.
+    assert d.user_key is not None
+    assert d.manager is not None

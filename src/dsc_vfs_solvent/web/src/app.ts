@@ -282,7 +282,7 @@ createApp(
         // WebDAV-монтирование (сертификат).
         showWebDavCtrl: false,
         webDavUrl: "",
-        certificateAvailable: false,
+        clientCerts: [] as any[],
 
         // Данные
         files: [] as FileItem[],
@@ -333,6 +333,13 @@ createApp(
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
         return (bytes / 1048576).toFixed(2) + " MB";
+      },
+
+      formatDate(value: string | undefined | null): string {
+        if (!value) return "";
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return value;
+        return d.toLocaleDateString("ru-RU");
       },
 
       replLabel(value: string): string {
@@ -885,26 +892,56 @@ createApp(
         try {
           const st = await this.api("/webdav/certificate/status", { method: "GET" });
           this.webDavUrl = st.dav_url || "";
-          this.certificateAvailable = Boolean(st.certificate_available);
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+        await this.loadClientCerts();
+      },
+
+      async loadClientCerts(): Promise<void> {
+        try {
+          this.clientCerts = await this.api("/webdav/client-certs", { method: "GET" });
         } catch (e) {
           this.toast((e as Error).message, true);
         }
       },
 
-      async downloadCertificate(): Promise<void> {
+      async issueClientCert(): Promise<void> {
         try {
-          // Просто переход по ссылке с заголовком авторизации не отправить через <a>;
-          // используем fetch и скачивание blob.
-          const res = await fetch(`${API}/webdav/certificate?download=true`, {
+          const res = await this.api("/webdav/client-cert", {
+            method: "POST",
+            body: JSON.stringify({ label: this.currentUser ? this.currentUser.username : "" }),
+          });
+          this.toast(res.message || "Сертификат выпущен");
+          await this.loadClientCerts();
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async downloadClientCert(id: number): Promise<void> {
+        try {
+          const res = await fetch(`${API}/webdav/client-cert/${id}/download`, {
             headers: { Authorization: "Bearer " + this.token },
           });
           if (!res.ok) throw new Error((await res.json()).detail || "Ошибка");
           const blob = await res.blob();
           const a = document.createElement("a");
           a.href = URL.createObjectURL(blob);
-          a.download = "dsc-vfs-solvent-cert.pem";
+          a.download = "dsc-vfs-client.p12";
           a.click();
           URL.revokeObjectURL(a.href);
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async revokeClientCert(id: number): Promise<void> {
+        if (!window.confirm("Отозвать сертификат? Он перестанет пускать в WebDAV.")) return;
+        try {
+          const res = await this.api(`/webdav/client-cert/${id}`, { method: "DELETE" });
+          this.toast(res.message || "Сертификат отозван");
+          await this.loadClientCerts();
         } catch (e) {
           this.toast((e as Error).message, true);
         }

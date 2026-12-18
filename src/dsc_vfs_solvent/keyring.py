@@ -43,8 +43,19 @@ class UserKeyStore:
         user_key = self.decrypt(wrapped_b64)
         if not user_key:
             raise UserKeyError("Пустой ключ пользователя")
+        self.set(user_id, user_key)
+
+    def set(self, user_id: int, user_key: str) -> None:
+        """Прямо закэшировать известный ключ пользователя (без обёртки).
+
+        Используется, когда сервер уже получил ключ другим способом
+        (например, развернул его из `key_cipher` паролем при WebDAV-входе),
+        чтобы остальные подсистемы видели актуальный ключ.
+        """
+        if not user_key:
+            raise UserKeyError("Пустой ключ пользователя")
         self._keys[user_id] = (user_key, time.monotonic() + KEY_TTL_SECONDS)
-        log.info("Ключ пользователя id=%s принят (TTL %s c)", user_id, KEY_TTL_SECONDS)
+        log.info("Ключ пользователя id=%s установлен напрямую (TTL %s c)", user_id, KEY_TTL_SECONDS)
 
     def decrypt(self, wrapped_b64: str) -> str:
         """Расшифровать переданный ключ закрытым ключом сервера."""

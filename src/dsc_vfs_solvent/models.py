@@ -99,6 +99,10 @@ class User(Base):
     public_links: Mapped[list["PublicLink"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    # Клиентские сертификаты для mTLS-входа в WebDAV.
+    client_certificates: Mapped[list["ClientCertificate"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class AuthToken(Base):
@@ -458,3 +462,45 @@ class ShareDownload(Base):
 
     # Ссылка, по которой скачали файл.
     link: Mapped[PublicLink] = relationship(back_populates="downloads")
+
+
+class ClientCertificate(Base):
+    """Клиентский сертификат пользователя для mTLS-входа в WebDAV.
+
+    Позволяет авторизоваться в WebDAV без пароля, предъявив сертификат
+    (mTLS). Сертификат выдаётся сервером (CA), а его связка с пользователем
+    и его `user_key` учитывается в БД.
+
+    Безопасность: открытого `user_key` и закрытого ключа сертификата в БД
+    НЕТ. Здесь хранится только отпечаток сертификата (fingerprint) и
+    `user_key`, зашифрованный серверным master-ключом.
+    """
+
+    __tablename__ = "client_certificates"
+
+    # Первичный ключ записи.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # SHA-256 отпечаток клиентского сертификата (hex, 64 симв.). Уникален.
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    # Владелец сертификата; при удалении пользователя каскадом.
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # user_key владельца, зашифрованный серверным master-ключом (AES-256-GCM).
+    # Нужен при mTLS-входе для расшифровки паролей хранилищ без пароля.
+    user_key_cipher: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    # Отозван ли сертификат (True — больше не пускает в WebDAV).
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Имя файла, выданное клиенту (label) — например e-mail.
+    label: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    # Дата выдачи.
+    issued_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # Срок действия (до какого числа сертификат действителен).
+    expires_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+    # Владелец сертификата.
+    user: Mapped[User] = relationship(back_populates="client_certificates")

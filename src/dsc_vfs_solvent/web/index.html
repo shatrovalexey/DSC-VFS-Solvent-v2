@@ -438,7 +438,8 @@
           <h3>WebDAV-монтирование как сетевого диска</h3>
           <p class="muted">
             Подключите хранилище как виртуальный диск и работайте с файлами из проводника,
-            файлового менеджера или терминала. Вход — по e-mail и паролю.
+            файлового менеджера или терминала. Вход — по клиентскому сертификату (mTLS)
+            или по e-mail и паролю.
           </p>
 
           <div class="field">
@@ -447,37 +448,42 @@
           </div>
 
           <div class="webdav-cert">
-            <strong>HTTPS и сертификат</strong>
+            <strong>Клиентский сертификат (mTLS) — вход вместо пароля</strong>
             <p>
-              Чтобы монтировать по HTTPS без предупреждений о безопасности, сервер использует
-              <b>самоподписанный сертификат</b>. Скачайте его и добавьте в доверенные хранилище
-              клиента один раз:
-            </p>
-            <ul class="webdav-cert__steps">
-              <li>
-                <b>Windows</b> — дважды кликните по файлу сертификата → «Установить сертификат»
-                → «Локальный компьютер» → «Поместить все сертификаты в Доверенные корневые
-                центры» → «Готово».
-              </li>
-              <li>
-                <b>macOS</b> — откройте файл в «Связка ключей», найдите сертификат dsc-vfs-solvent
-                и в меню «Доверие» установите «Всегда доверять».
-              </li>
-              <li>
-                <b>Linux (davfs2)</b> — добавьте сертификат в доверенные, либо разрешите
-                самоподписанные в <code>/etc/davfs2/davfs2.conf</code> (trust_server_cert),
-                либо скопируйте файл и укажите его в <code>cacert</code> при монтировании.
-              </li>
-            </ul>
-            <p class="webdav-cert__note">
-              Сервер всегда работает по HTTPS с самоподписанным сертификатом.
-              Сертификат уникален для вашего сервера; после переустановки
-              сервера он изменится — добавьте новый.
+              Выпустите личный сертификат и используйте его как учётную запись WebDAV —
+              пароль не нужен. Установите его в системе и укажите клиенту при подключении.
             </p>
             <div class="form-row">
-              <button type="button" class="btn" :disabled="!certificateAvailable" @click="downloadCertificate">
-                {{ certificateAvailable ? 'Скачать сертификат' : 'Сертификат ещё не создан' }}
-              </button>
+              <button type="button" class="btn" @click="issueClientCert">Выпустить сертификат</button>
+            </div>
+            <div v-if="clientCerts.length" class="client-certs">
+              <div v-for="c in clientCerts" :key="c.id" class="client-certs__row">
+                <span class="muted" :title="c.fingerprint">
+                  {{ c.label || ('#' + c.id) }} · с {{ formatDate(c.issued_at) }}
+                </span>
+                <span v-if="c.revoked" class="badge badge--off">отозван</span>
+                <div class="form-row">
+                  <button
+                    v-if="!c.revoked"
+                    type="button"
+                    class="btn btn--secondary btn--sm"
+                    @click="downloadClientCert(c.id)"
+                  >Скачать (.p12)</button>
+                  <button
+                    v-if="!c.revoked"
+                    type="button"
+                    class="btn btn--danger btn--sm"
+                    @click="revokeClientCert(c.id)"
+                  >Отозвать</button>
+                </div>
+              </div>
+            </div>
+            <p class="webdav-cert__note">
+              После выпуска добавьте сертификат в доверенные хранилище системы и выберите
+              его в клиенте WebDAV. Убедитесь, что сервер настроен с nginx/mTLS перед
+              приложением — подробнее в документации.
+            </p>
+            <div class="form-row">
               <button type="button" class="btn btn--secondary" @click="showWebDavCtrl = false">Закрыть</button>
             </div>
           </div>
