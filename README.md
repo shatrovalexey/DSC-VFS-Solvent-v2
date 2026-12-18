@@ -4,6 +4,30 @@
 
 > **ℹ️ [Техническое описание проекта](docs/guide/index.md)** — архитектура, REST API, схема БД, история версий и др.
 
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white)](https://vuejs.org/)
+[![License](https://img.shields.io/badge/License-Freeware%20%2F%20Commercial-lightgrey)](LICENSE.pdf)
+
+[![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
+
+---
+
+## Быстрый старт
+
+```bash
+# 1) Локально (Python >= 3.11; миграции применяются при первом запуске):
+python -m venv .venv && source .venv/bin/activate
+pip install -e .
+python run.py
+
+# 2) Или, проще, через Docker (приложение + PostgreSQL одной командой):
+docker compose up -d --build
+```
+
+После запуска откройте <https://127.0.0.1:8000/>. Схема БД применяется
+миграциями Alembic автоматически. Подробнее — в [инструкции по установке](docs/guide/06-install.md).
+
 ---
 
 ## Зачем это вам
@@ -108,5 +132,7 @@
 *[Полное техническое описание, REST API и история версий](docs/guide/index.md).*
 
 ## Лицензия
+
+**DSC VFS Solvent · Децентрализованное невидимое хранилище** распространяется на условиях:
 
 **Free for personal use / Commercial license required** — бесплатное использование в личных некоммерческих целях; договорное — в коммерческих. Подробности — в [LICENSE.pdf](LICENSE.pdf).
