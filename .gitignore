@@ -46,3 +46,7 @@ TASK.md
 Thumbs.db
 # Внутренняя памятка для модели (не коммитится)
 prompt.txt
+
+# Исходники генерации LICENSE.pdf (не коммитятся)
+LICENSE.build.cjs
+LICENSE.artifact.json
