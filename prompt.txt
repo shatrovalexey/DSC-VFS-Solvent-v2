@@ -358,12 +358,16 @@ S3 (path — имя бакета) и VK (path — group_id) не использ�
 | POST | `/api/files` | Принять файл (multipart) — **фоново**: сразу возвращает `task_id` (UploadAccepted, status=pending), файл сохраняется во временный файл и обрабатывается в фоне; query `replication=low/medium/high` |
 | GET | `/api/files/tasks/{task_id}` | Статус фоновой задачи загрузки (UploadTaskOut): pending/running/done/failed, processed_chunks |
 | GET | `/api/files/tasks/{task_id}/stream` | Поток прогресса загрузки (Server-Sent Events, text/event-stream) |
-| GET | `/api/files` | Список файлов |
+| GET | `/api/files?folder=` | Список файлов (опц. фильтр по папке); `GET /api/files/folders` — список папок |
 | GET | `/api/files/{id}` | Информация о файле |
 | GET | `/api/files/{id}/nodes` | Части файла |
 | GET | `/api/files/{id}/download` | Скачать файл (StreamingResponse) |
 | POST | `/api/files/{id}/replicate?level=` | Привести уровень репликации к target (повысить недостающие или удалить лишние копии; replicate_file/dereplicate_file) |
 | DELETE | `/api/files/{id}` | Удалить файл |
+| POST | `/api/files/{id}/share` | Создать публичную ссылку на скачивание файла (бессрочную): токен + снимок паролей аккаунтов, зашифрованный master_key |
+| GET | `/api/shares` | Список своих публичных ссылок (ShareOut) |
+| DELETE | `/api/shares/{link_id}` | Отозвать публичную ссылку (disabled=True, необратимо) |
+| GET | `/api/share/{token}` | Скачать файл по публичной ссылке **без авторизации** (fetch_parts_stream владельца через фабрику `_make_public_driver_factory`) |
 
 Учётные записи хранилищ (создание/обновление) валидируются на бэкенде
 в `routes.py`: `_validate_account_fields` проверяет обязательные поля по типу
@@ -534,9 +538,28 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.11.0.
+Версия проекта: 2.12.0.
 
 ## История версий
+
+* **v2.12.0** — публичные ссылки на скачивание файлов:
+  * **Модель `PublicLink`** — `public_links`: user_id, file_id, token
+    (уникальный, секретный), disabled (отзыв), account_passwords_cipher
+    (JSON {account_id: пароль}, зашифрованный master_key), created_at.
+    Миграция `0005_public_links`. Связи: user.public_links, file_item.public_links
+    (cascade).
+  * **API** — `POST /api/files/{id}/share` (создание; `_build_account_passwords_cipher`
+    расшифровывает пароли аккаунтов частей ключом владельца и шифрует их
+    master_key), `GET /api/shares`, `DELETE /api/shares/{link_id}`,
+    `GET /api/share/{token}` (публичное скачивание без авторизации через
+    `_make_public_driver_factory` + `fetch_parts_stream`). Схема `ShareOut`.
+  * **deps.py** — рефакторинг `_make_driver_factory`: вынесен общий
+    `_build_driver(account, password, chunk_size)`; добавлена
+    `_make_public_driver_factory(settings, passwords)` (пароли из снимка ссылки).
+  * **UI** — кнопка «🔗» в действиях файла; модал с ссылкой (копирование,
+    отзыв) в `index.html`; методы `shareFile/copyShare/revokeShare`, состояние
+    `share` в `app.ts`.
+  Версия — 2.12.0.
 
 * **v2.11.0** — переобёртка ключа, папки, пакетные операции, healthcheck,
   лимит активных операций:

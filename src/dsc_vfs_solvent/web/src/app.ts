@@ -36,6 +36,16 @@ interface FileItem {
   created_at: string;
 }
 
+interface ShareLink {
+  id: number;
+  file_id: number;
+  token: string;
+  name: string;
+  url: string;
+  disabled: boolean;
+  created_at: string;
+}
+
 interface AccountItem {
   id: number;
   driver: string;
@@ -245,6 +255,8 @@ createApp(
         currentFolder: "",
         folders: [] as string[],
         selectedIds: [] as number[],
+        // Публичная ссылка, показываемая в модале (null — закрыт).
+        share: null as ShareLink | null,
         adminSearch: "",
 
         // Данные
@@ -736,6 +748,39 @@ createApp(
           );
           this.toast(res.message || "Уровень репликации обновлён");
           await this.loadFiles();
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      // -- Публичные ссылки -------------------------------------------------
+      async shareFile(id: number): Promise<void> {
+        try {
+          const link = await this.api("/files/" + id + "/share", { method: "POST" });
+          this.share = link as ShareLink;
+          this.toast("Ссылка создана");
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async copyShare(url: string): Promise<void> {
+        try {
+          await navigator.clipboard.writeText(url);
+          this.toast("Ссылка скопирована");
+        } catch (e) {
+          // Clipboard API недоступен — выделяем через select/execCommand.
+          this.toast("Не удалось скопировать автоматически", true);
+        }
+      },
+
+      async revokeShare(): Promise<void> {
+        if (!this.share) return;
+        if (!window.confirm("Отозвать ссылку? Она перестанет действовать навсегда.")) return;
+        try {
+          await this.api("/shares/" + this.share.id, { method: "DELETE" });
+          this.share.disabled = true;
+          this.toast("Ссылка отозвана");
         } catch (e) {
           this.toast((e as Error).message, true);
         }

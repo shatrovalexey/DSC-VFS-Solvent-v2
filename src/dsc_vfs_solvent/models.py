@@ -85,6 +85,10 @@ class User(Base):
     upload_tasks: Mapped[list["UploadTask"]] = relationship(
         back_populates="owner"
     )
+    # Публичные ссылки на скачивание файлов пользователя.
+    public_links: Mapped[list["PublicLink"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class AuthToken(Base):
@@ -218,6 +222,10 @@ class FileItem(Base):
     nodes: Mapped[list["FileNode"]] = relationship(
         back_populates="file_item", cascade="all, delete-orphan"
     )
+    # Публичные ссылки на скачивание этого файла; удаляются вместе с файлом.
+    public_links: Mapped[list["PublicLink"]] = relationship(
+        back_populates="file_item", cascade="all, delete-orphan"
+    )
 
 
 class FileNode(Base):
@@ -296,3 +304,50 @@ class UploadTask(Base):
 
     # Владелец загрузки.
     owner: Mapped[User] = relationship(back_populates="upload_tasks")
+
+
+class PublicLink(Base):
+    """Публичная ссылка на скачивание файла (бессрочная, с ручным отзывом).
+
+    Токен (token) — короткая секретная строка, выступающая «паролем» ссылки:
+    любой, кто знает URL `/share/{token}`, может скачать файл без авторизации.
+    Считается, что им делятся намеренно. Ссылку можно отозвать (disabled=True),
+    тогда она перестаёт действовать; повторно включить её нельзя.
+
+    Чтобы анонимный запрос мог подключиться к хранилищам без ключа владельца,
+    пароли задействованных аккаунтов по месту сканируются заново при
+    создании ссылки и сохраняются в `account_passwords_cipher` (JSON-словарь
+    account_id → пароль), зашифрованном серверным master-ключом.
+    """
+
+    __tablename__ = "public_links"
+
+    # Первичный ключ записи ссылки.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Владелец ссылки (владелец файла); при удалении пользователя — каскад.
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Файл, на который ведёт ссылка; при удалении файла — каскад.
+    file_id: Mapped[int] = mapped_column(
+        ForeignKey("file_items.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Секретный токен ссылки (уникален). Хранится в открытом виде — сам по себе
+    # является «паролем»; при компрометации БД ссылки отзываются владельцем.
+    token: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    # Флаг отзыва ссылки владельцем: True — ссылка не действует.
+    disabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Пароли задействованных аккаунтов, зашифрованные серверным master-ключом
+    # (JSON: {account_id: cipher}). Пусто, если у файла нет частей/аккаунтов.
+    account_passwords_cipher: Mapped[str] = mapped_column(
+        String(8192), default="", nullable=False
+    )
+    # Кто и когда создал ссылку.
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    # Владелец ссылки.
+    user: Mapped[User] = relationship(back_populates="public_links")
+    # Файл, на который ведёт ссылка.
+    file_item: Mapped[FileItem] = relationship(back_populates="public_links")

@@ -23,6 +23,7 @@ from dsc_vfs_solvent.models import (
     Base,
     FileItem,
     FileNode,
+    PublicLink,
     UploadTask,
     User,
     VerificationCode,
@@ -679,3 +680,78 @@ class Database:
                 )
                 or 0
             )
+
+    # -- Публичные ссылки ----------------------------------------------------
+
+    def create_public_link(
+        self,
+        user_id: int,
+        file_id: int,
+        token: str,
+        account_passwords_cipher: str = "",
+    ) -> PublicLink:
+        """Создать публичную ссылку на скачивание файла."""
+        with self.session() as s:
+            link = PublicLink(
+                user_id=user_id,
+                file_id=file_id,
+                token=token,
+                account_passwords_cipher=account_passwords_cipher,
+            )
+            s.add(link)
+            s.flush()
+            s.refresh(link)
+            return link
+
+    def public_link_owned(
+        self, link_id: int, user_id: int
+    ) -> PublicLink | None:
+        """Ссылка по id, принадлежащая пользователю."""
+        with self.session() as s:
+            return s.scalar(
+                select(PublicLink).where(
+                    PublicLink.id == link_id,
+                    PublicLink.user_id == user_id,
+                )
+            )
+
+    def list_public_links(self, user_id: int) -> list[PublicLink]:
+        """Все публичные ссылки пользователя (новые первыми)."""
+        with self.session() as s:
+            return list(
+                s.scalars(
+                    select(PublicLink)
+                    .where(PublicLink.user_id == user_id)
+                    .order_by(PublicLink.created_at.desc())
+                )
+            )
+
+    def public_link_by_token(
+        self, token: str
+    ) -> PublicLink | None:
+        """Активная (не отозванная) публичная ссылка по токену.
+
+        Не фильтрует по владельцу — используется анонимным запросом
+        для скачивания файла по ссылке.
+        """
+        with self.session() as s:
+            return s.scalar(
+                select(PublicLink).where(
+                    PublicLink.token == token,
+                    PublicLink.disabled == False,  # noqa: E712
+                )
+            )
+
+    def revoke_public_link(self, link_id: int, user_id: int) -> bool:
+        """Отозвать публичную ссылку владельца. Возвращает, затронул ли запись."""
+        with self.session() as s:
+            link = s.scalar(
+                select(PublicLink).where(
+                    PublicLink.id == link_id,
+                    PublicLink.user_id == user_id,
+                )
+            )
+            if link is None:
+                return False
+            link.disabled = True
+            return True

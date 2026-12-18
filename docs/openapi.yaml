@@ -13,7 +13,7 @@ info:
     требуют заголовок `Authorization: Bearer <token>`.
 
     '
-  version: 2.11.0
+  version: 2.12.0
 paths:
   /api/auth/register:
     post:
@@ -988,6 +988,127 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/files/{file_id}/share:
+    post:
+      tags:
+      - core
+      summary: Create Share
+      description: 'Создать публичную ссылку на скачивание файла (без авторизации).
+
+
+        Ссылка бессрочная; отзывается владельцем (`DELETE /shares/{link_id}`).
+
+        Пароли аккаунтов частей фиксируются зашифрованными серверным ключом,
+
+        чтобы файл можно было скачать без ключа владельца.'
+      operationId: create_share_api_files__file_id__share_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: File Id
+      - name: x-vfs-key
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: X-Vfs-Key
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShareOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/shares:
+    get:
+      tags:
+      - core
+      summary: List Shares
+      description: Все публичные ссылки пользователя.
+      operationId: list_shares_api_shares_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ShareOut'
+                type: array
+                title: Response List Shares Api Shares Get
+      security:
+      - HTTPBearer: []
+  /api/shares/{link_id}:
+    delete:
+      tags:
+      - core
+      summary: Revoke Share
+      description: Отозвать публичную ссылку. Повторная активация невозможна.
+      operationId: revoke_share_api_shares__link_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: link_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Link Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/share/{token}:
+    get:
+      tags:
+      - core
+      summary: Download Via Share
+      description: 'Скачать файл по публичной ссылке (без авторизации).
+
+
+        Токен является «паролем» ссылки. Отозванные ссылки не действуют.'
+      operationId: download_via_share_api_share__token__get
+      parameters:
+      - name: token
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Token
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/files/{file_id}/replicate:
     post:
       tags:
@@ -1525,6 +1646,41 @@ components:
         Все поля опциональны: применяются только переданные. Валидация значений
 
         (диапазоны) наследуется от AppSettings через Field.'
+    ShareOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        file_id:
+          type: integer
+          title: File Id
+        token:
+          type: string
+          title: Token
+        name:
+          type: string
+          title: Name
+          default: ''
+        url:
+          type: string
+          title: Url
+          default: ''
+        disabled:
+          type: boolean
+          title: Disabled
+          default: false
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - file_id
+      - token
+      - created_at
+      title: ShareOut
+      description: Публичная ссылка на скачивание файла (ответ для владельца).
     UploadAccepted:
       properties:
         task_id:

@@ -192,6 +192,7 @@
                     <div class="cell-actions">
                       <button class="btn btn--secondary btn--sm" @click="download(f.id)" title="Скачать">⬇</button>
                       <button class="btn btn--secondary btn--sm" @click="replicateFile(f.id)" title="Изменить уровень репликации (повысить/понизить)">⇑</button>
+                      <button class="btn btn--secondary btn--sm" @click="shareFile(f.id)" title="Создать публичную ссылку">🔗</button>
                       <button class="btn btn--danger btn--sm" @click="removeFile(f.id)" title="Удалить">✕</button>
                     </div>
                   </td>
@@ -356,6 +357,24 @@
               <button type="button" class="btn btn--secondary" @click="showDeleteAccount = false">Отмена</button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <!-- Публичная ссылка -->
+      <div v-if="share" class="modal-overlay" @click.self="share = null">
+        <div class="modal">
+          <h3>Публичная ссылка на «{{ share.name }}»</h3>
+          <p class="muted">Любой, у кого есть ссылка, сможет скачать файл без авторизации. Ссылка бессрочная.</p>
+          <div class="field">
+            <label for="shareUrl">Ссылка</label>
+            <input id="shareUrl" class="input" :value="share.url" readonly @click="copyShare(share.url)">
+          </div>
+          <div class="form-row">
+            <button type="button" class="btn" @click="copyShare(share.url)">Скопировать</button>
+            <button v-if="!share.disabled" type="button" class="btn btn--danger" @click="revokeShare">Отозвать ссылку</button>
+            <button type="button" class="btn btn--secondary" @click="share = null">Закрыть</button>
+          </div>
+          <p v-if="share.disabled" class="muted">Ссылка отозвана и больше не действует.</p>
         </div>
       </div>
 

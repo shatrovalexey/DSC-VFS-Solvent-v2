@@ -227,3 +227,15 @@ class SettingsOut(BaseModel):
 
     sections: list[SectionOut]
     requires_restart: bool = False
+
+
+class ShareOut(BaseModel):
+    """Публичная ссылка на скачивание файла (ответ для владельца)."""
+
+    id: int
+    file_id: int
+    token: str
+    name: str = ""
+    url: str = ""
+    disabled: bool = False
+    created_at: dt.datetime

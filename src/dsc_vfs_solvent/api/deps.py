@@ -75,6 +75,37 @@ def _optional_user_key(
     return None
 
 
+def _build_driver(
+    account: Account, password: str, chunk_size: int
+) -> StorageDriver:
+    """Собрать экземпляр драйвера хранилища для аккаунта.
+
+    Выделено в отдельную функцию, чтобы одна и та же логика подбора драйвера
+    использовалась и в авторизованной фабрике (пароль расшифровывается
+    ключом пользователя), и в фабрике публичного скачивания (пароль берётся
+    из переданного словаря).
+    """
+    if account.driver == "ftp":
+        driver_cls: type[StorageDriver] = FTPDriver
+    elif account.driver == "ftps":
+        driver_cls = FTPSDriver
+    elif account.driver == "sftp":
+        driver_cls = SFTPDriver
+    elif account.driver == "webdav":
+        driver_cls = WebDAVDriver
+    elif account.driver == "s3":
+        driver_cls = S3Driver
+    elif account.driver == "vk":
+        driver_cls = VKDriver
+    elif account.driver == "smb":
+        driver_cls = SMBDriver
+    else:
+        driver_cls = IMAPDriver
+    return driver_cls(
+        account=account, password=password, chunk_size=chunk_size
+    )
+
+
 def _make_driver_factory(
     settings: AppSettings, user_key: str | None
 ) -> Callable[[Account], StorageDriver]:
@@ -95,25 +126,25 @@ def _make_driver_factory(
             password = crypto.decrypt_account_password(
                 account.password_cipher, user_key
             )
-        if account.driver == "ftp":
-            driver_cls: type[StorageDriver] = FTPDriver
-        elif account.driver == "ftps":
-            driver_cls = FTPSDriver
-        elif account.driver == "sftp":
-            driver_cls = SFTPDriver
-        elif account.driver == "webdav":
-            driver_cls = WebDAVDriver
-        elif account.driver == "s3":
-            driver_cls = S3Driver
-        elif account.driver == "vk":
-            driver_cls = VKDriver
-        elif account.driver == "smb":
-            driver_cls = SMBDriver
-        else:
-            driver_cls = IMAPDriver
-        return driver_cls(
-            account=account, password=password, chunk_size=settings.chunk_size
-        )
+        return _build_driver(account, password, settings.chunk_size)
+
+    return factory
+
+
+def _make_public_driver_factory(
+    settings: AppSettings, passwords: dict[int, str]
+) -> Callable[[Account], StorageDriver]:
+    """Фабрика драйверов для публичного скачивания по ссылке.
+
+    Пароли аккаунтов (account_id → расшифрованный пароль) берутся из
+    словаря `passwords`, зашифрованного в ссылке серверным master-ключом.
+    Анонимный запрос не имеет user_key, поэтому пароли восстанавливаются
+    из снимка, снятого владельцем при создании ссылки.
+    """
+
+    def factory(account: Account) -> StorageDriver:
+        password = passwords.get(account.id, "")
+        return _build_driver(account, password, settings.chunk_size)
 
     return factory
 
