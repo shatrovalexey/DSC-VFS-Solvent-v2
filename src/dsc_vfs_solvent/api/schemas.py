@@ -147,6 +147,25 @@ class FolderMove(BaseModel):
     parent_id: str | None = None
 
 
+class FileMove(BaseModel):
+    """Перемещение файла в другую папку (None — корень)."""
+
+    folder_id: str | None = None
+
+
+class PathResolveOut(BaseModel):
+    """Результат «единого резолвера пути» (WebDAV-подготовка).
+
+    kind: "folder" — путь указывает на папку; "file" — на файл.
+    folder_id / file_id — соответствующий UUID, либо None для корня.
+    """
+
+    path: str = ""
+    kind: str
+    folder_id: str | None = None
+    file_id: str | None = None
+
+
 class FileNodeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

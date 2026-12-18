@@ -52,8 +52,10 @@ from dsc_vfs_solvent.api.schemas import (
     LoginRequest,
     MessageResponse,
     FolderCreate,
+    FileMove,
     FolderMove,
     FolderOut,
+    PathResolveOut,
     FolderRename,
     PublicKeyResponse,
     RegisterRequest,
@@ -1123,6 +1125,39 @@ def delete_folder(
     if not db.delete_folder(folder_id, current_user.id):
         raise HTTPException(status_code=404, detail="Папка не найдена")
     return MessageResponse(message="Папка удалена")
+
+
+@router.get("/files/path/resolve", response_model=PathResolveOut)
+def resolve_path(
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+    path: str = Query(default="", description="Путь внутри хранилища (без ведущего /)"),
+) -> PathResolveOut:
+    """Единый резолвер пути → объект (для WebDAV-шлюза).
+
+    Возвращает, на что указывает путь: папку или файл (с их UUID), либо корень.
+    Учитывает дерево папок (`folder_id`), с фолбэком на денормализованную
+    строку `folder`.
+    """
+    result = db.resolve_path(current_user.id, path)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Путь не найден")
+    kind, folder_id, file_id = result
+    return PathResolveOut(path=path, kind=kind, folder_id=folder_id, file_id=file_id)
+
+
+@router.post("/files/{file_id}/move", response_model=FileOut)
+def move_file(
+    file_id: str,
+    payload: FileMove,
+    current_user: CurrentUser,
+    db: Annotated[Database, Depends(get_db)],
+) -> FileOut:
+    """Переместить файл в другую папку (folder_id: null — корень)."""
+    item = db.move_file(file_id, current_user.id, payload.folder_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Файл или папка не найдены")
+    return FileOut.model_validate(item)
 
 
 @router.post("/files/bulk-delete", response_model=BulkResult)

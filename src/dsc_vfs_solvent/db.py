@@ -716,6 +716,97 @@ class Database:
                 .values(folder=path_norm, folder_id=folder_id)
             )
 
+    def resolve_path(
+        self, user_id: int, path: str
+    ) -> tuple[str, str | None, str | None] | None:
+        """Единый резолвер пути → объект.
+
+        Принимает нормализованный строковый путь вида `a/b` или `a/b/file.txt`
+        (без ведущего `/`) и возвращает:
+          - `("folder", folder_id, None)` — если путь указывает на папку;
+          - `("file", None, file_id)` — если путь указывает на файл;
+          - `None` — если объекта по пути нет.
+        Пустой/корневой путь резолвится в корень как `("folder", None, None)`.
+
+        Сначала ищет по дереву папок (канонический источник `folder_id`),
+        затем — по денормализованной строке `FileItem.folder` (фолбэк для
+        файлов, загруженных до появления дерева или без folder_id).
+        """
+        path = (path or "").strip().strip("/").replace("\\", "/")
+        if not path:
+            return ("folder", None, None)
+        segments = [p for p in path.split("/") if p]
+        if not segments:
+            return ("folder", None, None)
+
+        with self.session() as s:
+            # Ищем папку по полному пути рекурсивно (учёт дерева).
+            cur_parent: str | None = None
+            folder_id: str | None = None
+            for seg in segments:
+                folder = s.scalar(
+                    select(Folder).where(
+                        Folder.user_id == user_id,
+                        Folder.parent_id == cur_parent,
+                        Folder.name == seg,
+                    )
+                )
+                if folder is None:
+                    folder_id = None
+                    break
+                folder_id = folder.id
+                cur_parent = folder.id
+            if folder_id is not None:
+                return ("folder", folder_id, None)
+
+            # Файл: имя — последний сегмент, папка — остальной путь.
+            file_name = segments[-1]
+            folder_path = "/".join(segments[:-1])
+            file = s.scalar(
+                select(FileItem).where(
+                    FileItem.user_id == user_id,
+                    FileItem.folder == folder_path,
+                    FileItem.name == file_name,
+                )
+            )
+            if file is not None:
+                return ("file", None, file.id)
+            return None
+
+    def move_file(
+        self, file_id: str, user_id: int, new_folder_id: str | None
+    ) -> FileItem | None:
+        """Переместить файл в другую папку (None — корень).
+
+        Обновляет каноническую ссылку `folder_id` и денормализованную строку
+        `folder`, чтобы `GET /files?folder=` и резолвер путей оставались
+        согласованными.
+        """
+        with self.session() as s:
+            item = s.scalar(
+                select(FileItem).where(
+                    FileItem.id == file_id,
+                    FileItem.user_id == user_id,
+                )
+            )
+            if item is None:
+                return None
+            if new_folder_id is not None:
+                folder = s.scalar(
+                    select(Folder).where(
+                        Folder.id == new_folder_id,
+                        Folder.user_id == user_id,
+                    )
+                )
+                if folder is None:
+                    return None
+                new_path = self.folder_path(new_folder_id, user_id)
+            else:
+                new_path = ""
+            item.folder_id = new_folder_id
+            item.folder = new_path
+            return item
+
     def file_item(self, file_id: str, user_id: int) -> FileItem | None:
         return self._get_owned(FileItem, file_id, user_id)
 

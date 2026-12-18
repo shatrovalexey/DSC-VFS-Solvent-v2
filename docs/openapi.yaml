@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
   description: REST API клиента децентрализованного хранения данных
-  version: 2.18.0
+  version: 2.19.0
 paths:
   /api/auth/register:
     post:
@@ -912,6 +912,80 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/files/path/resolve:
+    get:
+      tags:
+      - core
+      summary: Resolve Path
+      description: 'Единый резолвер пути → объект (для WebDAV-шлюза).
+
+
+        Возвращает, на что указывает путь: папку или файл (с их UUID), либо корень.
+
+        Учитывает дерево папок (`folder_id`), с фолбэком на денормализованную
+
+        строку `folder`.'
+      operationId: resolve_path_api_files_path_resolve_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: path
+        in: query
+        required: false
+        schema:
+          type: string
+          description: Путь внутри хранилища (без ведущего /)
+          default: ''
+          title: Path
+        description: Путь внутри хранилища (без ведущего /)
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PathResolveOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/files/{file_id}/move:
+    post:
+      tags:
+      - core
+      summary: Move File
+      description: 'Переместить файл в другую папку (folder_id: null — корень).'
+      operationId: move_file_api_files__file_id__move_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: File Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FileMove'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/files/bulk-delete:
     post:
       tags:
@@ -1558,6 +1632,16 @@ components:
       required:
       - password
       title: DeleteAccountRequest
+    FileMove:
+      properties:
+        folder_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Folder Id
+      type: object
+      title: FileMove
+      description: Перемещение файла в другую папку (None — корень).
     FileNodeOut:
       properties:
         id:
@@ -1724,6 +1808,35 @@ components:
           default: ''
       type: object
       title: MessageResponse
+    PathResolveOut:
+      properties:
+        path:
+          type: string
+          title: Path
+          default: ''
+        kind:
+          type: string
+          title: Kind
+        folder_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Folder Id
+        file_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: File Id
+      type: object
+      required:
+      - kind
+      title: PathResolveOut
+      description: 'Результат «единого резолвера пути» (WebDAV-подготовка).
+
+
+        kind: "folder" — путь указывает на папку; "file" — на файл.
+
+        folder_id / file_id — соответствующий UUID, либо None для корня.'
     PublicKeyResponse:
       properties:
         public_key:
