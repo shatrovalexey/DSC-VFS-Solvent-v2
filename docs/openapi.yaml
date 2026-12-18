@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
   description: REST API клиента децентрализованного хранения данных
-  version: 2.19.0
+  version: 2.20.0
 paths:
   /api/auth/register:
     post:

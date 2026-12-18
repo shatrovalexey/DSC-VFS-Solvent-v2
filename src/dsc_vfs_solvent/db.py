@@ -810,6 +810,55 @@ class Database:
     def file_item(self, file_id: str, user_id: int) -> FileItem | None:
         return self._get_owned(FileItem, file_id, user_id)
 
+    def rename_file(
+        self, file_id: str, user_id: int, new_name: str
+    ) -> FileItem | None:
+        """Переименовать файл (обновляет только имя, путь/папку не трогает)."""
+        new_name = (new_name or "").strip().replace("/", "").replace("\\", "")
+        if not new_name:
+            raise ValueError("Имя файла не может быть пустым")
+        with self.session() as s:
+            item = s.scalar(
+                select(FileItem).where(
+                    FileItem.id == file_id,
+                    FileItem.user_id == user_id,
+                )
+            )
+            if item is None:
+                return None
+            item.name = new_name
+            return item
+
+    def dav_children(
+        self, user_id: int, folder_id: str | None
+    ) -> list[tuple[str, str, str | None, str | None, int, dt.datetime]]:
+        """Дети папки/корня для WebDAV-PROPFIND.
+
+        Возвращает список кортежей
+          `(kind, name, folder_id, file_id, size, created_at)`
+        где kind — "folder" или "file". Для папки size=0.
+        Выбирает и вложенные папки (по parent_id), и файлы (по folder_id).
+        """
+        out: list[tuple[str, str, str | None, str | None, int, dt.datetime]] = []
+        with self.session() as s:
+            subfolders = s.scalars(
+                select(Folder).where(
+                    Folder.user_id == user_id,
+                    Folder.parent_id == folder_id,
+                ).order_by(Folder.name)
+            ).all()
+            for fld in subfolders:
+                out.append(("folder", fld.name, fld.id, None, 0, fld.created_at))
+            files = s.scalars(
+                select(FileItem).where(
+                    FileItem.user_id == user_id,
+                    FileItem.folder_id == folder_id,
+                ).order_by(FileItem.name)
+            ).all()
+            for fi in files:
+                out.append(("file", fi.name, None, fi.id, fi.size, fi.created_at))
+        return out
+
     def get_file_with_nodes(
         self, file_id: str, user_id: int
     ) -> tuple[FileItem | None, list[FileNode]]:

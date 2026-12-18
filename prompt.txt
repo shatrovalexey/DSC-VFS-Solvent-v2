@@ -129,7 +129,7 @@ docs/
     openapi.yaml                # OpenAPI 3.1 спецификация REST API
     postman_collection.json     # коллекция Postman
 src/dsc_vfs_solvent/
-    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.19.0)
+    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.20.0)
     auth.py                     # регистрация, вход, токены, админ-проверка
     crypto.py                   # AES-256-CFB/GCM, PBKDF2, Argon2id-пароли, RSA-OAEP, master-ключи
     db.py                       # SQLAlchemy 2.0 (PostgreSQL), фильтрация по user_id, транзакции
@@ -543,9 +543,23 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.19.0.
+Версия проекта: 2.20.0.
 
 ## История версий
+
+* **v2.20.0** — WebDAV-шлюз (монтирование как виртуальный диск):
+  * новый `api/webdav_routes.py`: маршрут `/dav/{path:path}` с методами
+    PROPFIND (глубина 0/1, multistatus XML), GET/HEAD, PUT, MKCOL, DELETE,
+    MOVE, COPY, LOCK/UNLOCK (минимальные), OPTIONS;
+  * авторизация — HTTP Basic (username = e-mail, password = пароль);
+  * два барьера доступа к `/dav/**`: (1) Basic-авторизация обязательна для всех
+    методов, кроме OPTIONS; (2) `user_key` из кэша keyring нужен только для
+    GET/PUT/DELETE содержимого файла (расшифровка паролей аккаунтов; без него
+    до первого веб-входа с X-VFS-Key — 500). Папки (PROPFIND/MKCOL/MOVE/COPY)
+    требуют лишь Basic-авторизацию;
+  * db-методы: `dav_children` (дети папки для PROPFIND), `rename_file`;
+  * `tests/test_webdav.py` — 6 тестов.
+  Версия — 2.20.0.
 
 * **v2.19.0** — пути и перемещение файлов (WebDAV-подготовка):
   * `db.resolve_path(path)` — единый резолвер «путь → объект» (папка/файл/
