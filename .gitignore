@@ -44,3 +44,5 @@ TASK.md
 # ОС
 .DS_Store
 Thumbs.db
+# Внутренняя памятка для модели (не коммитится)
+prompt.txt
