@@ -50,6 +50,7 @@ from dsc_vfs_solvent.api.schemas import (
     FileOut,
     LoginRequest,
     MessageResponse,
+    PublicKeyResponse,
     RegisterRequest,
     ResetPasswordRequest,
     SectionOut,
@@ -271,7 +272,7 @@ def logout(
     store: Annotated[UserKeyStore, Depends(get_user_key_store)],
 ) -> MessageResponse:
     if credentials:
-        auth.logout(db, credentials.credentials)
+        db.revoke_token(auth.hash_token(credentials.credentials))
     # При выходе забываем ключ пользователя на сервере.
     store.drop(current_user.id)
     return MessageResponse(message="Выход выполнен")
@@ -282,12 +283,12 @@ def me(current_user: CurrentUser) -> User:
     return current_user
 
 
-@router.get("/auth/public-key", response_model=MessageResponse)
+@router.get("/auth/public-key", response_model=PublicKeyResponse)
 def public_key(
     store: Annotated[UserKeyStore, Depends(get_user_key_store)],
-) -> dict:
+) -> PublicKeyResponse:
     """Открытый RSA-ключ сервера для шифрования ключа пользователя."""
-    return {"public_key": store.public_key_pem}
+    return PublicKeyResponse(public_key=store.public_key_pem)
 
 
 @router.post("/auth/key", response_model=MessageResponse)

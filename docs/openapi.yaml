@@ -13,7 +13,7 @@ info:
     требуют заголовок `Authorization: Bearer <token>`.
 
     '
-  version: 2.14.0
+  version: 2.15.0
 paths:
   /api/auth/register:
     post:
@@ -267,7 +267,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MessageResponse'
+                $ref: '#/components/schemas/PublicKeyResponse'
   /api/auth/key:
     post:
       tags:
@@ -1516,6 +1516,15 @@ components:
           default: ''
       type: object
       title: MessageResponse
+    PublicKeyResponse:
+      properties:
+        public_key:
+          type: string
+          title: Public Key
+          default: ''
+      type: object
+      title: PublicKeyResponse
+      description: Открытый RSA-ключ сервера (для шифрования ключа пользователя).
     RegisterRequest:
       properties:
         username:

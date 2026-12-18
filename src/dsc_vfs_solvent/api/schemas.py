@@ -61,6 +61,12 @@ class MessageResponse(BaseModel):
     message: str = ""
 
 
+class PublicKeyResponse(BaseModel):
+    """Открытый RSA-ключ сервера (для шифрования ключа пользователя)."""
+
+    public_key: str = ""
+
+
 class AccountCreate(BaseModel):
     driver: str = Field(description="Тип хранилища: ftp, ftps, sftp, imap, webdav, s3 или vk")
     host: str

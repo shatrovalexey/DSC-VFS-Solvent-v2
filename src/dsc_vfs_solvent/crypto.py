@@ -106,7 +106,7 @@ def hash_password(password: str) -> str:
         parallelism=ARGON2_PARALLELISM,
         hash_len=ARGON2_HASH_LEN,
         type=argon2.Type.ID,
-        version=argon2.VERSION,
+        version=argon2.ARGON2_VERSION,
     )
     salt_b64 = base64.b64encode(salt).decode("ascii")
     hash_b64 = base64.b64encode(raw).decode("ascii")

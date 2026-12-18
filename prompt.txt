@@ -124,11 +124,12 @@ LICENSE                         # Freeware
 prompt.txt                      # этот файл
 TASK.md                         # служебный буфер передачи состояния между сессиями (не коммитится)
 run.py                          # запуск сервера (uvicorn, AppSettings)
+tests/                          # автотесты API (pytest + httpx TestClient)
 docs/
     openapi.yaml                # OpenAPI 3.1 спецификация REST API
     postman_collection.json     # коллекция Postman
 src/dsc_vfs_solvent/
-    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.14.0)
+    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.15.0)
     auth.py                     # регистрация, вход, токены, админ-проверка
     crypto.py                   # AES-256-CFB/GCM, PBKDF2, Argon2id-пароли, RSA-OAEP, master-ключи
     db.py                       # SQLAlchemy 2.0 (PostgreSQL), фильтрация по user_id, транзакции
@@ -542,9 +543,30 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.14.0.
+Версия проекта: 2.15.0.
 
 ## История версий
+
+* **v2.15.0** — автотесты API + исправления найденных багов:
+  * **`tests/`** — pytest + httpx TestClient: `conftest.py` (локальная PG,
+    очистка таблиц между тестами, фикстуры `client/user/user_headers/
+    verified_token/file_with_nodes/stub_storage`), `test_auth.py`,
+    `test_accounts.py`, `test_files.py`, `test_shares.py` — 19 тестов.
+  * Зависимости dev: `pytest`, `httpx` (добавлены в `pyproject.toml [dev]`).
+  * **Исправленные баги** (обнаружены тестами):
+    * `deps.get_current_user` вызывал несуществующий `auth.get_current_user` —
+      заменён на `db.get_user_by_token_hash(auth.hash_token(token))`
+      (ломало `/me` и все защищённые маршруты);
+    * `auth.verify_email` возвращал user с `email_confirmed=False` после
+      подтверждения — добавлено `user.email_confirmed = True`;
+    * `routes.logout` вызывал несуществующий `auth.logout` — заменён на
+      `db.revoke_token(auth.hash_token(...))`;
+    * `GET /auth/public-key` терял ключ из-за `MessageResponse` — добавлена
+      схема `PublicKeyResponse`;
+    * публичная ссылка: снимок паролей хранился как raw bytes в текстовой
+      колонке (MAC fail при чтении) — добавлено base64-кодирование
+      (`shares_routes`) + сессия.
+  Версия — 2.15.0.
 
 * **v2.14.0** — рефакторинг по DRY/SOLID (без изменения API):
   * **`storage/factory.py` (новый)** — единая фабрика драйверов: реестр

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 from pathlib import Path
@@ -73,7 +74,10 @@ def _build_account_passwords_cipher(
     if not accounts:
         return ""
     payload = json.dumps(accounts).encode("utf-8")
-    return crypto.encrypt_gcm(payload, master_key)
+    # Base64-кодируем, чтобы сохранять бинарный шифротекст в текстовую колонку.
+    return base64.b64encode(crypto.encrypt_gcm(payload, master_key)).decode(
+        "ascii"
+    )
 
 
 def _public_passwords_from_cipher(cipher: str, master_key: str) -> dict[int, str]:
@@ -83,7 +87,8 @@ def _public_passwords_from_cipher(cipher: str, master_key: str) -> dict[int, str
     """
     if not cipher:
         return {}
-    decrypted = crypto.decrypt_gcm(cipher.encode("utf-8"), master_key)
+    payload = base64.b64decode(cipher.encode("ascii"))
+    decrypted = crypto.decrypt_gcm(payload, master_key)
     raw = json.loads(decrypted.decode("utf-8"))
     return {int(k): str(v) for k, v in raw.items()}
 

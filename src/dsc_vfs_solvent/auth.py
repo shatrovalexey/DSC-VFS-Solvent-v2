@@ -111,6 +111,7 @@ def verify_email(db: Database, username: str, code: str) -> User:
     with db.session() as session:
         db_user = session.get(User, user.id)
         db_user.email_confirmed = True
+    user.email_confirmed = True  # отразить факт подтверждения в возвращаемом объекте
     return user
 
 

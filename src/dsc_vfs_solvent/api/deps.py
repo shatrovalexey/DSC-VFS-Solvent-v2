@@ -154,7 +154,12 @@ def get_current_user(
     """Извлечь текущего пользователя из Bearer-токена."""
     token = credentials.credentials if credentials else None
     try:
-        return auth.get_current_user(db, token)
+        if not token:
+            raise auth.AuthError("Не авторизован")
+        user = db.get_user_by_token_hash(auth.hash_token(token))
+        if user is None:
+            raise auth.AuthError("Недействительный токен")
+        return user
     except auth.AuthError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
