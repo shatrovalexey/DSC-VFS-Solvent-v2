@@ -362,6 +362,7 @@ def bootstrap(settings: AppSettings) -> None:
     settings.ensure_dirs()
     settings.ensure_rsa_keys()
     settings.ensure_master_key()  # серверный ключ для шифрования ключей частей
+    settings.ensure_tls_certificate()  # HTTPS-сертификат (сервер работает только по TLS)
     app_state.settings = settings
     app_state.db = Database(settings.database_url())
     app_state.db.create_all()

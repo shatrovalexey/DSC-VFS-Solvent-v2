@@ -27,6 +27,7 @@
         </div>
         <div v-if="isAuthed" class="app-header__user">
           <a href="/guide" class="btn btn--secondary">Справка</a>
+          <button class="btn btn--secondary" @click="openWebDavCtrl">WebDAV</button>
           <span class="muted">👤 {{ currentUser.username }}</span>
           <button class="btn btn--secondary" @click="showChangePassword = true">Сменить пароль</button>
           <button class="btn btn--danger" @click="showDeleteAccount = true">Удалить аккаунт</button>
@@ -427,6 +428,58 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- WebDAV-монтирование -->
+      <div v-if="showWebDavCtrl" class="modal-overlay" @click.self="showWebDavCtrl = false">
+        <div class="modal">
+          <h3>WebDAV-монтирование как сетевого диска</h3>
+          <p class="muted">
+            Подключите хранилище как виртуальный диск и работайте с файлами из проводника,
+            файлового менеджера или терминала. Вход — по e-mail и паролю.
+          </p>
+
+          <div class="field">
+            <label>Адрес WebDAV</label>
+            <input class="input" :value="webDavUrl" readonly @click="copyText(webDavUrl)">
+          </div>
+
+          <div class="webdav-cert">
+            <strong>HTTPS и сертификат</strong>
+            <p>
+              Чтобы монтировать по HTTPS без предупреждений о безопасности, сервер использует
+              <b>самоподписанный сертификат</b>. Скачайте его и добавьте в доверенные хранилище
+              клиента один раз:
+            </p>
+            <ul class="webdav-cert__steps">
+              <li>
+                <b>Windows</b> — дважды кликните по файлу сертификата → «Установить сертификат»
+                → «Локальный компьютер» → «Поместить все сертификаты в Доверенные корневые
+                центры» → «Готово».
+              </li>
+              <li>
+                <b>macOS</b> — откройте файл в «Связка ключей», найдите сертификат dsc-vfs-solvent
+                и в меню «Доверие» установите «Всегда доверять».
+              </li>
+              <li>
+                <b>Linux (davfs2)</b> — добавьте сертификат в доверенные, либо разрешите
+                самоподписанные в <code>/etc/davfs2/davfs2.conf</code> (trust_server_cert),
+                либо скопируйте файл и укажите его в <code>cacert</code> при монтировании.
+              </li>
+            </ul>
+            <p class="webdav-cert__note">
+              Сервер всегда работает по HTTPS с самоподписанным сертификатом.
+              Сертификат уникален для вашего сервера; после переустановки
+              сервера он изменится — добавьте новый.
+            </p>
+            <div class="form-row">
+              <button type="button" class="btn" :disabled="!certificateAvailable" @click="downloadCertificate">
+                {{ certificateAvailable ? 'Скачать сертификат' : 'Сертификат ещё не создан' }}
+              </button>
+              <button type="button" class="btn btn--secondary" @click="showWebDavCtrl = false">Закрыть</button>
+            </div>
           </div>
         </div>
       </div>

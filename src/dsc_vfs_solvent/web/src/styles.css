@@ -563,3 +563,33 @@ p {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* WebDAV-монтирование: блок сертификата в модале */
+.webdav-cert {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--border, #2a2f3a);
+  border-radius: var(--radius, 8px);
+  background: var(--surface-2, #1a1d24);
+}
+
+.webdav-cert p {
+  margin-block: var(--space-2);
+  color: var(--text-soft, #cbd5e1);
+}
+
+.webdav-cert__steps {
+  margin-block: var(--space-2);
+  padding-inline-start: var(--space-3);
+  color: var(--text-soft, #cbd5e1);
+}
+
+.webdav-cert__steps li {
+  margin-block: var(--space-2);
+  line-height: 1.5;
+}
+
+.webdav-cert__note {
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}

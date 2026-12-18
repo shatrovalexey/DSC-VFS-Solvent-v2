@@ -13,13 +13,14 @@ from dsc_vfs_solvent import __version__
 from dsc_vfs_solvent.api.deps import bootstrap
 from dsc_vfs_solvent.api.routes import router
 from dsc_vfs_solvent.api.shares_routes import router as shares_router
+from dsc_vfs_solvent.api.tls_routes import router as tls_router
 from dsc_vfs_solvent.api.webdav_routes import router as webdav_router
 from dsc_vfs_solvent.log import get_logger, setup_logging
 from dsc_vfs_solvent.settings import AppSettings
 
 log = get_logger(__name__)
 
-_WEB_DIR = Path(__file__).resolve().parent / "web"
+_WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 @asynccontextmanager
@@ -45,6 +46,7 @@ app = FastAPI(
 
 app.include_router(router)
 app.include_router(shares_router)
+app.include_router(tls_router)
 app.include_router(webdav_router)
 
 

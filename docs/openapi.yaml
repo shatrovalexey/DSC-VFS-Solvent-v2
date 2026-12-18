@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
   description: REST API клиента децентрализованного хранения данных
-  version: 2.20.0
+  version: 2.21.0
 paths:
   /api/auth/register:
     post:
@@ -1410,6 +1410,52 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/webdav/certificate:
+    get:
+      tags:
+      - webdav
+      summary: Download Certificate
+      description: Скачать публичный TLS-сертификат сервера (PEM) для доверия WebDAV.
+      operationId: download_certificate_api_webdav_certificate_get
+      parameters:
+      - name: download
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Скачать как файл
+          default: true
+          title: Download
+        description: Скачать как файл
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/plain:
+              schema:
+                type: string
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/webdav/certificate/status:
+    get:
+      tags:
+      - webdav
+      summary: Certificate Status
+      description: Информация о включённом HTTPS и адресе монтирования WebDAV.
+      operationId: certificate_status_api_webdav_certificate_status_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Certificate Status Api Webdav Certificate Status Get
 components:
   schemas:
     AccountCreate:

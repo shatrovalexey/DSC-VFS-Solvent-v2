@@ -63,6 +63,11 @@ class AppSettings(BaseModel):
     verify_account_on_save: bool = Field(default=True)
     api_host: str = "127.0.0.1"
     api_port: int = 8000
+    # Имена/IP, добавляемые в Subject Alternative Name сертификата (SAN).
+    # Сервер всегда работает по HTTPS с самоподписанным сертификатом
+    # (data/tls), сгенерированным при первом запуске. Сертификат можно скачать
+    # в веб-интерфейсе. По умолчанию берётся api_host (+ localhost).
+    tls_hosts: list[str] = Field(default_factory=list)
     # SMTP для отправки писем (код подтверждения e-mail, восстановление пароля).
     # Если smtp_host пустой — письма пишутся в лог (режим разработки).
     smtp_host: str = ""
@@ -94,6 +99,24 @@ class AppSettings(BaseModel):
             f"{quote_plus(self.db_password)}@{self.db_host}:{self.db_port}/{self.db_name}"
         )
 
+    # Пути к файлам TLS-сертификата и ключа (в каталоге данных).
+    @property
+    def tls_cert_path(self) -> Path:
+        return Path(self.data_dir) / "tls" / "cert.pem"
+
+    @property
+    def tls_key_path(self) -> Path:
+        return Path(self.data_dir) / "tls" / "key.pem"
+
+    def tls_san_hosts(self) -> list[str]:
+        """Хосты для сертификата: явные tls_hosts, иначе — api_host (+ localhost)."""
+        if self.tls_hosts:
+            return self.tls_hosts
+        hosts = [self.api_host]
+        if self.api_host not in ("localhost", "127.0.0.1", "::1"):
+            hosts.append("localhost")
+        return hosts
+
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -115,6 +138,16 @@ class AppSettings(BaseModel):
             self.master_key = crypto.generate_master_key()
             self.save()
         return self.master_key
+
+    def ensure_tls_certificate(self) -> None:
+        """Сгенерировать (при отсутствии) самоподписанный TLS-сертификат.
+
+        Сервер всегда работает по HTTPS, поэтому сертификат обязателен.
+        Генерируется в каталоге данных и может быть скачан в веб-интерфейсе.
+        """
+        from dsc_vfs_solvent import tls
+
+        tls.ensure_certificate(self.data_dir, self.tls_san_hosts(), overwrite=False)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "AppSettings":

@@ -279,6 +279,10 @@ createApp(
         // Журнал скачиваний по открытой ссылке.
         shareDownloads: [] as ShareDownload[],
         adminSearch: "",
+        // WebDAV-монтирование (сертификат).
+        showWebDavCtrl: false,
+        webDavUrl: "",
+        certificateAvailable: false,
 
         // Данные
         files: [] as FileItem[],
@@ -872,6 +876,46 @@ createApp(
           );
         } catch (e) {
           this.toast((e as Error).message, true);
+        }
+      },
+
+      // -- WebDAV-монтирование -------------------------------------------
+      async openWebDavCtrl(): Promise<void> {
+        this.showWebDavCtrl = true;
+        try {
+          const st = await this.api("/webdav/certificate/status", { method: "GET" });
+          this.webDavUrl = st.dav_url || "";
+          this.certificateAvailable = Boolean(st.certificate_available);
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async downloadCertificate(): Promise<void> {
+        try {
+          // Просто переход по ссылке с заголовком авторизации не отправить через <a>;
+          // используем fetch и скачивание blob.
+          const res = await fetch(`${API}/webdav/certificate?download=true`, {
+            headers: { Authorization: "Bearer " + this.token },
+          });
+          if (!res.ok) throw new Error((await res.json()).detail || "Ошибка");
+          const blob = await res.blob();
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "dsc-vfs-solvent-cert.pem";
+          a.click();
+          URL.revokeObjectURL(a.href);
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async copyText(text: string): Promise<void> {
+        try {
+          await navigator.clipboard.writeText(text);
+          this.toast("Скопировано");
+        } catch (e) {
+          this.toast("Не удалось скопировать автоматически", true);
         }
       },
 
