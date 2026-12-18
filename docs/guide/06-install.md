@@ -32,21 +32,24 @@ python run.py
 
 После запуска откройте <https://127.0.0.1:8000/>.
 
-## Запуск через Docker (с PostgreSQL)
+## Запуск через Docker (PostgreSQL + приложение + nginx)
 
-В репозитории есть `Dockerfile` и `docker-compose.yml`: приложение и
-PostgreSQL поднимаются одной командой, веб-интерфейс собирается внутри
-образа.
+В репозитории есть `Dockerfile` и `docker-compose.yml`: три сервиса
+(PostgreSQL, приложение и nginx) поднимаются одной командой. Веб-интерфейс
+собирается внутри образа. Порт наружу публикует только **nginx** (HTTPS/443)
+по схеме «nginx спереди» — он же обслуживает вход по клиентскому сертификату
+(mTLS) и/или по логину-паролю, проксируя запросы на приложение.
 
 ```bash
 # Собрать и запустить (фоном):
 docker compose up -d --build
 
 # Просмотр логов:
-docker compose logs -f app
+docker compose logs -f app        # приложение
+docker compose logs -f nginx      # nginx
 ```
 
-После запуска откройте <https://127.0.0.1:8000/>.
+После запуска откройте <https://127.0.0.1:443> (наружу смотрит nginx).
 
 ## Конфигурация Docker через переменные окружения
 
@@ -57,7 +60,8 @@ docker compose logs -f app
 | `POSTGRES_USER` | `dsc` | Пользователь PostgreSQL |
 | `POSTGRES_PASSWORD` | `dsc` | Пароль PostgreSQL |
 | `POSTGRES_DB` | `dsc_vfs_solvent` | Имя базы данных |
-| `APP_PORT` | `8000` | Порт, публикуемый наружу |
+| `NGINX_HTTPS_PORT` | `443` | Внешний HTTPS-порт nginx, публикуемый наружу |
+| `APP_PORT` | `8000` | Внутренний порт приложения (не публикуется наружу) |
 | `DB_HOST` / `DB_PORT` | `db` / `5432` | Хост/порт БД (для app) |
 | `SMTP_HOST` / `SMTP_PORT` | пусто / `587` | SMTP для писем (если пусто — лог-режим) |
 | `SMTP_USER` / `SMTP_PASSWORD` | пусто | Учётные данные SMTP |
@@ -68,8 +72,9 @@ docker compose logs -f app
 | `TOKEN_TTL_SECONDS` | `2592000` | Срок действия токена доступа, сек (30 суток) |
 | `CODE_TTL_SECONDS` | `1800` | Срок действия кода подтверждения e-mail, сек (30 минут) |
 
-Данные PostgreSQL хранятся в volume `pgdata`, конфиг и RSA-ключи —
-в volume `appdata` (`/app/config`). Остановка с удалением контейнеров:
+Данные PostgreSQL хранятся в volume `pgdata`, а всё состояние приложения —
+`config/` (RSA/master-ключи) и `data/tls/` (HTTPS- и mTLS-сертификаты) —
+в volume `appdata` (`/app`). Остановка с удалением контейнеров:
 `docker compose down` (volumes при этом сохраняются; чтобы удалить и их —
 `docker compose down -v`).
 
