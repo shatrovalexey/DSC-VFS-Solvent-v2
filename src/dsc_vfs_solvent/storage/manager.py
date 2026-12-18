@@ -536,6 +536,7 @@ class StorageManager:
                         account_id=account.id,
                         remote_id=remote_id,
                         password=self._encrypt_node_password(password),
+                        checksum=hashlib.sha256(chunk).hexdigest(),
                         position=position,
                     )
                 )
@@ -847,11 +848,19 @@ class StorageManager:
                     target_drivers[target.id] = driver
 
                 payload = source_driver.fetch(node.remote_id)
-                password = crypto.new_password()
-                new_payload = crypto.encrypt_cfb(
-                    crypto.decrypt_cfb(payload, self._decrypt_node_password(node.password)),
-                    password,
+                data = crypto.decrypt_cfb(
+                    payload, self._decrypt_node_password(node.password)
                 )
+                # Проверка целостности расшифрованной части перед переносом.
+                if node.checksum:
+                    actual = hashlib.sha256(data).hexdigest()
+                    if actual != node.checksum:
+                        raise StorageError(
+                            f"Контрольная сумма части {node.position} не совпадает "
+                            f"(ожидалось {node.checksum}, получено {actual})"
+                        )
+                password = crypto.new_password()
+                new_payload = crypto.encrypt_cfb(data, password)
                 new_remote_id = driver.store(new_payload)
                 try:
                     source_driver.purge(node.remote_id)

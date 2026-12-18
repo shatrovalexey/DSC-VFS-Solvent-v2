@@ -235,6 +235,9 @@ class FileNode(Base):
     )
     # Идентификатор части во внешнем хранилище (remote id).
     remote_id: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # SHA-256 содержимого части (для проверки целостности при переносе
+    # и восстановлении реплик).
+    checksum: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     # Пароль шифрования части (AES-256-CFB), уникальный для каждой части.
     password: Mapped[str] = mapped_column(String(512), nullable=False)
     # Порядковый номер части в файле (с нуля).
