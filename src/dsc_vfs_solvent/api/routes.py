@@ -63,6 +63,7 @@ from dsc_vfs_solvent.storage import (
     IMAPDriver,
     S3Driver,
     SFTPDriver,
+    SMBDriver,
     VKDriver,
     WebDAVDriver,
 )
@@ -495,12 +496,13 @@ def admin_update_settings(
 # -- Учётные записи хранилищ ----------------------------------------------
 
 # Все известные драйверы.
-_ALL_DRIVERS = {"ftp", "ftps", "sftp", "imap", "webdav", "s3", "vk"}
+_ALL_DRIVERS = {"ftp", "ftps", "sftp", "imap", "webdav", "s3", "vk", "smb"}
 # Обязательные поля по типу драйвера (для создания аккаунта).
 _DRIVER_REQUIRED: dict[str, tuple[str, ...]] = {
     d: ("host", "login") for d in ("ftp", "ftps", "sftp", "imap", "webdav", "s3")
 }
 _DRIVER_REQUIRED["vk"] = ("login",)
+_DRIVER_REQUIRED["smb"] = ("host", "login", "path")
 
 
 def _validate_account_fields(driver: str, data: dict) -> None:
@@ -737,6 +739,8 @@ def _prepare_account_driver(
         driver_cls = S3Driver
     elif account.driver == "vk":
         driver_cls = VKDriver
+    elif account.driver == "smb":
+        driver_cls = SMBDriver
     else:
         driver_cls = IMAPDriver
     driver = driver_cls(account=account, password=password, chunk_size=settings.chunk_size)

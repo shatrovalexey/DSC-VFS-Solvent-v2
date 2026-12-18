@@ -10,6 +10,12 @@ from dsc_vfs_solvent.models import Account
 
 log = get_logger(__name__)
 
+# Рабочая папка/раздел для хранения частей по умолчанию: если для аккаунта
+# не задан `account.path`, части сохраняются в папке с этим именем
+# (для FTP/FTPS/SFTP/IMAP/WebDAV). Не используется драйверами, где `path`
+# имеет другое значение (S3 — имя бакета, VK — group_id).
+DEFAULT_ACCOUNT_PATH = "_vfs"
+
 
 class StorageError(RuntimeError):
     """Ошибка взаимодействия с внешним хранилищем."""

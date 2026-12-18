@@ -9,7 +9,7 @@ from __future__ import annotations
 import ftplib
 import io
 
-from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
 
 
 class FTPDriver(StorageDriver):
@@ -25,7 +25,7 @@ class FTPDriver(StorageDriver):
                 user=self.account.login,
                 passwd=self.password,
             )
-            target = self.account.path or "/"
+            target = self.account.path or DEFAULT_ACCOUNT_PATH
             try:
                 self.connection.mkd(target)
             except ftplib.error_perm:

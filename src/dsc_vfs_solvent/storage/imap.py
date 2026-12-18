@@ -10,10 +10,15 @@ import binascii
 import email
 import imaplib
 
-from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
 
 
 class IMAPDriver(StorageDriver):
+    @property
+    def mailbox(self) -> str:
+        """Папка ящика для хранения частей (account.path или `_vfs`)."""
+        return self.account.path or DEFAULT_ACCOUNT_PATH
+
     def _connect(self) -> None:
         try:
             self.connection = imaplib.IMAP4_SSL(
@@ -21,7 +26,7 @@ class IMAPDriver(StorageDriver):
                 port=self.account.port or 993,
             )
             self.connection.login(self.account.login, self.password)
-            mailbox = self.account.path or "INBOX"
+            mailbox = self.mailbox
             try:
                 self.connection.create(mailbox)
             except imaplib.IMAP4.error:
@@ -45,7 +50,7 @@ class IMAPDriver(StorageDriver):
             msg.set_payload(hex_data)
             payload = msg.as_string().encode("utf-8")
             status, data = self.connection.append(
-                mailbox=self.account.path or "INBOX",
+                mailbox=self.mailbox,
                 message=payload,
                 flags=None,
                 date_time=None,

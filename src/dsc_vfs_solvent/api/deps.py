@@ -23,6 +23,7 @@ from dsc_vfs_solvent.storage import (
     IMAPDriver,
     S3Driver,
     SFTPDriver,
+    SMBDriver,
     StorageDriver,
     VKDriver,
     WebDAVDriver,
@@ -104,6 +105,8 @@ def _make_driver_factory(
             driver_cls = S3Driver
         elif account.driver == "vk":
             driver_cls = VKDriver
+        elif account.driver == "smb":
+            driver_cls = SMBDriver
         else:
             driver_cls = IMAPDriver
         return driver_cls(

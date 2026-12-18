@@ -98,7 +98,7 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
       { key: "port", label: "Порт", type: "number", placeholder: "21", required: true, min: 1, max: 65535, defaultValue: 21 },
       { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
       { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
-      { key: "path", label: "Каталог", type: "text", placeholder: "/ (корень)", required: false },
+      { key: "path", label: "Каталог", type: "text", placeholder: "_vfs (по умолчанию)", required: false },
     ],
   },
   ftps: {
@@ -108,7 +108,7 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
       { key: "port", label: "Порт", type: "number", placeholder: "21", required: true, min: 1, max: 65535, defaultValue: 21 },
       { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
       { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
-      { key: "path", label: "Каталог", type: "text", placeholder: "/ (корень)", required: false },
+      { key: "path", label: "Каталог", type: "text", placeholder: "_vfs (по умолчанию)", required: false },
     ],
   },
   sftp: {
@@ -118,7 +118,7 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
       { key: "port", label: "Порт", type: "number", placeholder: "22", required: true, min: 1, max: 65535, defaultValue: 22 },
       { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
       { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
-      { key: "path", label: "Каталог", type: "text", placeholder: "/", required: false },
+      { key: "path", label: "Каталог", type: "text", placeholder: "_vfs (по умолчанию)", required: false },
     ],
   },
   imap: {
@@ -128,7 +128,7 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
       { key: "port", label: "Порт", type: "number", placeholder: "993", required: true, min: 1, max: 65535, defaultValue: 993 },
       { key: "login", label: "E-mail", type: "email", placeholder: "user@example.com", required: true },
       { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
-      { key: "path", label: "Папка ящика", type: "text", placeholder: "INBOX", required: false, defaultValue: "INBOX" },
+      { key: "path", label: "Папка ящика", type: "text", placeholder: "_vfs (по умолчанию)", required: false, defaultValue: "_vfs" },
     ],
   },
   webdav: {
@@ -138,7 +138,7 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
       { key: "port", label: "Порт", type: "number", placeholder: "443", required: true, min: 1, max: 65535, defaultValue: 443 },
       { key: "login", label: "Логин", type: "text", placeholder: "user", required: true },
       { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
-      { key: "path", label: "Каталог WebDAV", type: "text", placeholder: "dav/", required: false },
+      { key: "path", label: "Каталог WebDAV", type: "text", placeholder: "_vfs (по умолчанию)", required: false },
     ],
   },
   s3: {
@@ -149,6 +149,16 @@ const ACCOUNT_DRIVERS: Record<string, AccountDriverSpec> = {
       { key: "login", label: "Access Key", type: "text", placeholder: "AKIA…", required: true },
       { key: "password", label: "Secret Key", type: "password", placeholder: "••••••••••", required: true },
       { key: "path", label: "Бакет", type: "text", placeholder: "bucket-name", required: true, help: "Имя S3-бакета (без слэшей)." },
+    ],
+  },
+  smb: {
+    label: "SMB",
+    fields: [
+      { key: "host", label: "Сервер", type: "text", placeholder: "\\\\server или server", required: true },
+      { key: "port", label: "Порт", type: "number", placeholder: "445", required: true, min: 1, max: 65535, defaultValue: 445 },
+      { key: "login", label: "Пользователь", type: "text", placeholder: "user", required: true },
+      { key: "password", label: "Пароль", type: "password", placeholder: "••••••", required: true },
+      { key: "path", label: "Общий ресурс (share)", type: "text", placeholder: "shared", required: true, help: "Имя SMB-шары, например shared или C$. Внутри неё создаётся папка _vfs для частей." },
     ],
   },
   vk: {

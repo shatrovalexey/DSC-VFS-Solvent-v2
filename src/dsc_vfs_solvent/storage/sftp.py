@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import paramiko
 
-from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
 
 
 class SFTPDriver(StorageDriver):
@@ -18,7 +18,7 @@ class SFTPDriver(StorageDriver):
             self._transport = paramiko.Transport((self.account.host, self.account.port or 22))
             self._transport.connect(username=self.account.login, password=self.password)
             self.connection = paramiko.SFTPClient.from_transport(self._transport)
-            target = self.account.path or "/"
+            target = self.account.path or DEFAULT_ACCOUNT_PATH
             try:
                 self.connection.mkdir(target)
             except OSError:

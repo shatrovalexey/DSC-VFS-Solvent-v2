@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 from typing import Self
 
-from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
 
 
 class WebDAVDriver(StorageDriver):
@@ -33,7 +33,7 @@ class WebDAVDriver(StorageDriver):
         netloc = self.account.host
         if (scheme == "https" and port != 443) or (scheme == "http" and port != 80):
             netloc = f"{self.account.host}:{port}"
-        base = self.account.path.strip().rstrip("/") or ""
+        base = (self.account.path or DEFAULT_ACCOUNT_PATH).strip().rstrip("/") or DEFAULT_ACCOUNT_PATH
         encoded_base = "/".join(
             urllib.parse.quote(part) for part in base.split("/") if part
         )
