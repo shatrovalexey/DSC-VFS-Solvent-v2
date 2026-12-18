@@ -37,6 +37,8 @@ config/settings.json
 .idea/
 .vscode/
 *.swp
+*.kate-swp
+.*.kate-swp
 
 # Буфер передачи состояния между сессиями MultiTool (не коммитится)
 TASK.md
