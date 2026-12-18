@@ -8,7 +8,7 @@ info:
     Авторизация: Bearer-токен, получаемый через `/api/auth/login`
     или `/api/auth/register`. Все эндпоинты, кроме `/api/auth/*`,
     требуют заголовок `Authorization: Bearer <token>`.
-  version: 2.6.0
+  version: 2.7.0
 servers:
   - url: http://127.0.0.1:8000
     description: Локальный сервер по умолчанию
@@ -446,6 +446,11 @@ paths:
     post:
       tags: [accounts]
       summary: Добавить аккаунт хранилища
+      description: |
+        Обязательные поля определяются типом драйвера: для ftp/ftps/sftp/imap/
+        webdav/s3 — host и login; для vk — только login (access_token).
+        Если включена настройка `verify_account_on_save`, перед сохранением
+        устанавливается соединение с хранилищем; при неудаче аккаунт не создаётся.
       operationId: createAccount
       security:
         - bearerAuth: []
@@ -484,6 +489,10 @@ paths:
     patch:
       tags: [accounts]
       summary: Обновить аккаунт
+      description: |
+        При изменении параметров соединения (host/port/login/password/path/driver)
+        и включённой настройке `verify_account_on_save` проверяется подключение
+        к хранилищу; при неудаче изменения не применяются.
       operationId: updateAccount
       security:
         - bearerAuth: []
@@ -753,6 +762,96 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/files/{file_id}/replicate:
+    parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [files]
+      summary: Повысить уровень репликации файла
+      description: |
+        Добавляет недостающие копии частей файла на свободные включённые
+        аккаунты до целевого уровня (low/medium/high). Понижение уровня
+        невозможно — существующие копии не удаляются.
+      operationId: replicateFile
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: level
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [low, medium, high]
+            default: high
+          description: Целевой уровень репликации
+      responses:
+        '200':
+          description: Уровень репликации повышен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Ошибка при повышении уровня или неверный уровень
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Файл не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/files/{file_id}/replicate:
+    parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      tags: [files]
+      summary: Повысить уровень репликации файла
+      description: |
+        Добавляет недостающие копии частей файла на свободные включённые
+        аккаунты до целевого уровня (low/medium/high). Понижение уровня
+        невозможно — существующие копии не удаляются.
+      operationId: replicateFile
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: level
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [low, medium, high]
+            default: high
+          description: Целевой уровень репликации
+      responses:
+        '200':
+          description: Уровень репликации повышен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: Ошибка при повышении уровня или неверный уровень
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Файл не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     bearerAuth:
@@ -783,6 +882,7 @@ components:
           type: string
     UserOut:
       type: object
+      required: [id, username, created_at]
       properties:
         id:
           type: integer
@@ -857,6 +957,7 @@ components:
           description: Подтверждение удаления паролем
     AuthResponse:
       type: object
+      required: [token, user]
       properties:
         token:
           type: string
@@ -885,7 +986,10 @@ components:
         driver:
           type: string
           enum: [ftp, ftps, sftp, imap, webdav, s3, vk]
-          description: Тип хранилища
+          description: |
+            Тип хранилища. Обязательные поля зависят от типа: для
+            ftp/ftps/sftp/imap/webdav/s3 — host и login; для vk — только
+            login (access_token), host/port не используются.
         label:
           type: string
           default: ''
@@ -899,7 +1003,7 @@ components:
         password:
           type: string
           default: ''
-          description: Пароль от FTP/FTPS/SFTP/IMAP
+          description: Пароль от FTP/FTPS/SFTP/IMAP/WebDAV/S3, для vk не используется
         path:
           type: string
           default: ''
@@ -932,6 +1036,7 @@ components:
           nullable: true
     AccountOut:
       type: object
+      required: [id, driver, label, host, port, login, path, enabled, created_at]
       properties:
         id:
           type: integer
@@ -958,6 +1063,7 @@ components:
           default: 0
     FileOut:
       type: object
+      required: [id, name, size, checksum, created_at]
       properties:
         id:
           type: integer
@@ -976,6 +1082,7 @@ components:
           format: date-time
     FileNodeOut:
       type: object
+      required: [id, file_item_id, account_id, remote_id, position]
       properties:
         id:
           type: integer
@@ -989,6 +1096,7 @@ components:
           type: integer
     UploadAccepted:
       type: object
+      required: [task_id]
       properties:
         task_id:
           type: integer
@@ -996,9 +1104,9 @@ components:
         status:
           type: string
           default: pending
-          enum: [pending]
     UploadTaskOut:
       type: object
+      required: [task_id, status, name, created_at]
       properties:
         task_id:
           type: integer
@@ -1048,6 +1156,11 @@ components:
           type: integer
           minimum: 1
           maximum: 64
+        verify_account_on_save:
+          type: boolean
+          description: |
+            Проверять подключение к хранилищу при сохранении аккаунта
+            (POST/PATCH /api/accounts). По умолчанию true.
         smtp_host:
           type: string
         smtp_port:
@@ -1062,6 +1175,7 @@ components:
           type: string
     SectionOut:
       type: object
+      required: [key, title, fields]
       properties:
         key:
           type: string
@@ -1073,6 +1187,7 @@ components:
             type: object
     SettingsOut:
       type: object
+      required: [sections]
       properties:
         sections:
           type: array

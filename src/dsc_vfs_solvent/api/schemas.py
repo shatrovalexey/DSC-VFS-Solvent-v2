@@ -152,6 +152,7 @@ ADMIN_EDITABLE_FIELDS = frozenset({
     "code_ttl_seconds",
     "chunk_size",
     "upload_workers",
+    "verify_account_on_save",
     "smtp_host",
     "smtp_port",
     "smtp_user",
@@ -173,6 +174,7 @@ class SettingsUpdate(BaseModel):
     code_ttl_seconds: int | None = Field(default=None, ge=60, le=24 * 3600)
     chunk_size: int | None = Field(default=None, ge=64 * 1024)
     upload_workers: int | None = Field(default=None, ge=1, le=64)
+    verify_account_on_save: bool | None = None
     smtp_host: str | None = Field(default=None, max_length=255)
     smtp_port: int | None = Field(default=None, ge=1, le=65_535)
     smtp_user: str | None = Field(default=None, max_length=255)

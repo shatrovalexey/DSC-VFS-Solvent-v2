@@ -56,7 +56,16 @@ from dsc_vfs_solvent.api.schemas import (
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
 from dsc_vfs_solvent.models import Account, FileItem, User
-from dsc_vfs_solvent.storage.base import StorageError
+from dsc_vfs_solvent.storage.base import StorageError, StorageDriver
+from dsc_vfs_solvent.storage import (
+    FTPDriver,
+    FTPSDriver,
+    IMAPDriver,
+    S3Driver,
+    SFTPDriver,
+    VKDriver,
+    WebDAVDriver,
+)
 from dsc_vfs_solvent.storage.manager import StorageManager
 
 router = APIRouter(prefix="/api", tags=["core"])
@@ -368,6 +377,11 @@ _FILES_FIELDS = [
         "label": "Фоновых воркеров",
         "hint": "Число параллельных загрузок файлов",
     },
+    {
+        "key": "verify_account_on_save",
+        "label": "Проверять подключение аккаунта при сохранении",
+        "hint": "Рекомендуется: при добавлении/изменении аккаунта устанавливать соединение с хранилищем",
+    },
 ]
 _SMTP_FIELDS = [
     {
@@ -421,7 +435,7 @@ def _settings_sections(settings) -> list[SectionOut]:
         ("ttl", "Сроки действия",
          ("token_ttl_seconds", "code_ttl_seconds")),
         ("files_workers", "Файлы и воркеры",
-         ("chunk_size", "upload_workers")),
+         ("chunk_size", "upload_workers", "verify_account_on_save")),
         ("smtp", "Почта (SMTP)",
          ("smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from")),
     ):
@@ -480,6 +494,35 @@ def admin_update_settings(
 
 # -- Учётные записи хранилищ ----------------------------------------------
 
+# Все известные драйверы.
+_ALL_DRIVERS = {"ftp", "ftps", "sftp", "imap", "webdav", "s3", "vk"}
+# Обязательные поля по типу драйвера (для создания аккаунта).
+_DRIVER_REQUIRED: dict[str, tuple[str, ...]] = {
+    d: ("host", "login") for d in ("ftp", "ftps", "sftp", "imap", "webdav", "s3")
+}
+_DRIVER_REQUIRED["vk"] = ("login",)
+
+
+def _validate_account_fields(driver: str, data: dict) -> None:
+    """Проверить обязательные поля аккаунта по типу драйвера.
+
+    Для обычных драйверов (ftp/ftps/sftp/imap/webdav/s3) обязательны
+    host и login; для VK обязателен только «login» (access_token),
+    host/port не используются.
+    """
+    if driver not in _ALL_DRIVERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Неизвестный тип хранилища: {driver}",
+        )
+    for field in _DRIVER_REQUIRED.get(driver, ()):
+        if str(data.get(field) or "").strip() == "":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Для типа {driver} не указано поле «{field}»",
+            )
+
+
 @router.get("/accounts", response_model=list[AccountOut])
 def list_accounts(
     current_user: CurrentUser,
@@ -499,10 +542,14 @@ def create_account(
     current_user: CurrentUser,
     user_key: CurrentUserKey,
     db: Annotated[Database, Depends(get_db)],
+    settings: SettingsDep,
 ) -> Account:
+    driver = payload.driver
+    _validate_account_fields(driver, payload.model_dump())
+
     account = Account(
         user_id=current_user.id,
-        driver=payload.driver,
+        driver=driver,
         label=payload.label,
         host=payload.host,
         port=payload.port,
@@ -515,6 +562,28 @@ def create_account(
         session.add(account)
         session.flush()
         account_id = account.id
+
+    # Проверка подключения при сохранении (настройка «Рекомендуется»):
+    # пробуем установить соединение до того, как аккаунт станет неудаляемо
+    # труден в исправлении. При неудаче — удаляем созданную запись и отдаём
+    # ошибку клиенту.
+    if settings.verify_account_on_save:
+        try:
+            _prepare_account_driver(
+                account=account,
+                password=payload.password,
+                settings=settings,
+            )
+        except StorageError as exc:
+            with db.session() as session:
+                created = session.get(Account, account_id)
+                if created is not None and created.user_id == current_user.id:
+                    session.delete(created)
+            raise HTTPException(
+                status_code=400,
+                detail=f"Не удалось подключиться к {driver}: {exc}",
+            ) from exc
+
     result = db.account(account_id, current_user.id)
     if result is None:
         raise HTTPException(status_code=500, detail="Не удалось создать аккаунт")
@@ -529,20 +598,62 @@ def update_account(
     current_user: CurrentUser,
     user_key: CurrentUserKey,
     db: Annotated[Database, Depends(get_db)],
+    settings: SettingsDep,
 ) -> Account:
     with db.session() as session:
         account = session.get(Account, account_id)
         if account is None or account.user_id != current_user.id:
             raise HTTPException(status_code=404, detail="Аккаунт не найден")
         data = payload.model_dump(exclude_unset=True)
-        if "password" in data and data["password"] is not None:
-            account.password_cipher = crypto.encrypt_account_password(
-                data.pop("password"), user_key
+        # Неизвестный тип драйвера недопустим.
+        if "driver" in data and data["driver"] not in _ALL_DRIVERS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Неизвестный тип хранилища: {data['driver']}",
             )
+        merged_driver = data.get("driver", account.driver)
+        # Валидация: переданные значения не могут «обнулить» обязательные поля.
+        _validate_account_fields(merged_driver, data)
+
+        new_password: str | None = None
+        if "password" in data:
+            new_password = data["password"]
+            if new_password is not None:
+                account.password_cipher = crypto.encrypt_account_password(
+                    new_password, user_key
+                )
+        if "password" in data:
+            data.pop("password")
         for field, value in data.items():
             setattr(account, field, value)
         session.flush()
         account_id = account.id
+
+    # Проверка подключения после обновления (если включена) — только когда
+    # изменились параметры соединения (host/port/login/password/path/driver).
+    if (
+        settings.verify_account_on_save
+        and _account_credentials_changed(payload)
+    ):
+        account = db.account(account_id, current_user.id)
+        # Effective password: новый, если передан; иначе расшифровываем текущий.
+        driver_password = new_password
+        if driver_password is None and account is not None:
+            driver_password = crypto.decrypt_account_password(
+                account.password_cipher, user_key
+            )
+        try:
+            _prepare_account_driver(
+                account=account,
+                password=driver_password or "",
+                settings=settings,
+            )
+        except StorageError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Не удалось подключиться к {account.driver}: {exc}",
+            ) from exc
+
     result = db.account(account_id, current_user.id)
     if result is None:
         raise HTTPException(status_code=500, detail="Аккаунт не найден")
@@ -587,6 +698,53 @@ def delete_account(
         if account is not None and account.user_id == current_user.id:
             session.delete(account)
     return MessageResponse(message=message)
+
+
+# Поля аккаунта, которые влияют на соединение с хранилищем. Если хотя бы
+# одно из них передано в PATCH — при включённой проверке переподключаемся.
+_ACCOUNT_CONNECTION_FIELDS = frozenset(
+    {"driver", "host", "port", "login", "password", "path"}
+)
+
+
+def _account_credentials_changed(payload: AccountUpdate) -> bool:
+    """Изменились ли параметры соединения аккаунта."""
+    data = payload.model_dump(exclude_unset=True)
+    return bool(_ACCOUNT_CONNECTION_FIELDS & data.keys())
+
+
+def _prepare_account_driver(
+    account: Account,
+    password: str,
+    settings,
+) -> StorageDriver:
+    """Собрать драйвер для аккаунта и установить соединение (prepare).
+
+    Используется для проверки подключения при сохранении учётной записи:
+    создаёт драйвер нужного типа с переданным (открытым) паролем и
+    вызывает `prepare()`. При неудаче соединения `prepare()` выбрасывает
+    `StorageError`. Соединение закрывается до возврата.
+    """
+    if account.driver == "ftp":
+        driver_cls: type[StorageDriver] = FTPDriver
+    elif account.driver == "ftps":
+        driver_cls = FTPSDriver
+    elif account.driver == "sftp":
+        driver_cls = SFTPDriver
+    elif account.driver == "webdav":
+        driver_cls = WebDAVDriver
+    elif account.driver == "s3":
+        driver_cls = S3Driver
+    elif account.driver == "vk":
+        driver_cls = VKDriver
+    else:
+        driver_cls = IMAPDriver
+    driver = driver_cls(account=account, password=password, chunk_size=settings.chunk_size)
+    try:
+        driver.prepare()
+    finally:
+        driver.finish()
+    return driver
 
 
 REPLICATION_LEVELS = ("low", "medium", "high")
@@ -770,3 +928,30 @@ def delete_file(
     except StorageError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return MessageResponse(message="Файл удалён")
+
+
+@router.post("/files/{file_id}/replicate", response_model=MessageResponse)
+def replicate_file(
+    file_id: int,
+    current_user: CurrentUser,
+    manager: Annotated[StorageManager, Depends(get_storage_manager)],
+    level: str = Query(default="high", description="Целевой уровень репликации: low/medium/high"),
+) -> MessageResponse:
+    """Повысить уровень репликации существующего файла.
+
+    Добавляет недостающие копии частей на включённые аккаунты. Уровень
+    понижать нельзя: если файл уже на требуемом (или более высоком) уровне,
+    ничего не происходит.
+    """
+    if level not in REPLICATION_LEVELS:
+        raise HTTPException(status_code=400, detail="Неверный уровень репликации")
+    try:
+        added = manager.replicate_file(file_id, current_user.id, level)
+    except StorageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    message = (
+        f"Уровень репликации повышен до {level}, добавлено копий: {added}"
+        if added
+        else f"Файл уже на уровне {level} — копии не требовались"
+    )
+    return MessageResponse(message=message)

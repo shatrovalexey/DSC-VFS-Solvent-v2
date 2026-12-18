@@ -675,6 +675,26 @@ createApp(
         }
       },
 
+      async replicateFile(id: number): Promise<void> {
+        const sel = window.prompt("Уровень репликации (low/medium/high):", "high");
+        if (sel === null) return;
+        const level = sel.trim().toLowerCase();
+        if (!["low", "medium", "high"].includes(level)) {
+          this.toast("Некорректный уровень репликации", true);
+          return;
+        }
+        try {
+          const res = await this.api(
+            `/files/${id}/replicate?level=${encodeURIComponent(level)}`,
+            { method: "POST" },
+          );
+          this.toast(res.message || "Уровень репликации обновлён");
+          await this.loadFiles();
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
       // -- Аккаунты ------------------------------------------------------
       async loadAccounts(): Promise<void> {
         try {

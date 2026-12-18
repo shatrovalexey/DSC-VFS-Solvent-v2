@@ -896,3 +896,130 @@ class StorageManager:
             moved, account_id, user_id,
         )
         return moved
+
+    # -- Повышение уровня репликации --------------------------------------
+
+    def replicate_file(self, file_id: int, user_id: int, level: str) -> int:
+        """Повысить уровень репликации существующего файла (добавить копии).
+
+        Для каждой части файла сравнивается желаемое число копий для нового
+        уровня (`_replicas_for`) с фактическим числом реплик на разных
+        аккаунтах. Недостающие копии дописываются на включённые аккаунты,
+        на которых этой части ещё нет (наименее загруженные — сначала).
+        Существующие копии не трогаются; понижение уровня не выполняется.
+
+        Возвращает количество добавленных копий частей.
+        """
+        if level not in ("low", "medium", "high"):
+            raise StorageError(
+                f"Некорректный уровень репликации: {level}"
+            )
+        item, nodes = self.db.get_file_with_nodes(file_id, user_id)
+        if item is None:
+            raise StorageError(f"Файл не найден: id={file_id}")
+        if not nodes:
+            raise StorageError(f"У файла нет частей: id={file_id}")
+
+        accounts = self._enabled_accounts(user_id)
+        desired = self._replicas_for(level, len(accounts))
+
+        # Текущее число копий: минимальное по позициям. Если файл уже
+        # отреплицирован на нужный уровень — ничего не делаем.
+        current_by_pos: dict[int, int] = {}
+        for node in nodes:
+            current_by_pos[node.position] = current_by_pos.get(node.position, 0) + 1
+        current = max(current_by_pos.values(), default=1)
+        if desired <= current:
+            log.info(
+                "Файл id=%s user_id=%s уже на уровне %s (копий %s), "
+                "репликация не требуется",
+                file_id, user_id, level, current,
+            )
+            return 0
+
+        # Для каждой позиции: какие аккаунты уже имеют часть.
+        positions: dict[int, list[FileNode]] = {}
+        for node in nodes:
+            positions.setdefault(node.position, []).append(node)
+        accounts_used: dict[int, set[int]] = {
+            pos: {n.account_id for n in replicas}
+            for pos, replicas in positions.items()
+        }
+
+        pool = self._new_driver_pool()
+        added = 0
+        try:
+            for position in sorted(positions):
+                need = desired - len(positions[position])
+                if need <= 0:
+                    continue
+                # Кандидаты: аккаунты, где этой части ещё нет, среди
+                # включённых. Упорядочиваем по наименьшей загрузке.
+                candidates = [
+                    a for a in accounts if a.id not in accounts_used[position]
+                ]
+                load = {
+                    a.id: self.db.count_nodes_for_account(a.id) for a in candidates
+                }
+                candidates.sort(key=lambda a: (load.get(a.id, 0), random.random()))
+                take = candidates[:need]
+                if not take:
+                    continue
+
+                # Источник: существующая реплика части (для данных и проверки).
+                source_account = self.db.account(
+                    positions[position][0].account_id, user_id
+                )
+                if source_account is None:
+                    raise StorageError(
+                        f"Аккаунт источника части {position} не найден"
+                    )
+                source_driver, source_lock = pool.get(source_account)
+                src_node = positions[position][0]
+                with source_lock:
+                    payload = source_driver.fetch(src_node.remote_id)
+                data = crypto.decrypt_cfb(
+                    payload, self._decrypt_node_password(src_node.password)
+                )
+                if src_node.checksum:
+                    actual = hashlib.sha256(data).hexdigest()
+                    if actual != src_node.checksum:
+                        raise StorageError(
+                            f"Контрольная сумма части {position} не совпадает "
+                            f"(ожидалось {src_node.checksum}, получено {actual})"
+                        )
+
+                for account in take:
+                    driver, lock = pool.get(account)
+                    password = crypto.new_password()
+                    new_payload = crypto.encrypt_cfb(data, password)
+                    with lock:
+                        remote_id = driver.store(new_payload)
+                    with self.db.session() as session:
+                        session.add(
+                            FileNode(
+                                file_item_id=file_id,
+                                account_id=account.id,
+                                remote_id=remote_id,
+                                password=self._encrypt_node_password(password),
+                                checksum=src_node.checksum,
+                                position=position,
+                            )
+                        )
+                        session.flush()
+                    accounts_used[position].add(account.id)
+                    added += 1
+        finally:
+            pool.close()
+
+        # Обновляем уровень репликации файла (только вверх).
+        if added:
+            with self.db.session() as session:
+                db_item = session.get(FileItem, file_id)
+                if db_item is not None and db_item.user_id == user_id:
+                    db_item.replication = level
+        log.info(
+            "Повышен уровень репликации файла id=%s до %s, добавлено копий: %s",
+            file_id, level, added,
+        )
+        return added

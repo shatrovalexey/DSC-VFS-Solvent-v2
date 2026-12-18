@@ -251,6 +251,14 @@
           }
         },
         {
+          "name": "Повысить уровень репликации",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": { "raw": "{{baseUrl}}/api/files/{{fileId}}/replicate?level=high", "host": ["{{baseUrl}}"], "path": ["api", "files", "{{fileId}}", "replicate"], "query": [{ "key": "level", "value": "high" }] }
+          }
+        },
+        {
           "name": "Скачать файл",
           "request": {
             "method": "GET",

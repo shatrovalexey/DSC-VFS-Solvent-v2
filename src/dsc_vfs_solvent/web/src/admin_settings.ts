@@ -37,7 +37,7 @@ createApp(
       return {
         token: localStorage.getItem("token") || "",
         sections: [] as SettingsSection[],
-        formValues: {} as Record<string, string>,
+        formValues: {} as Record<string, string | boolean>,
         loading: false,
         saving: false,
         savedMessage: "",
@@ -90,7 +90,14 @@ createApp(
 
       fieldType(key: string): string {
         if (key === "smtp_password" || key === "smtp_user") return "password";
+        if (key === "verify_account_on_save") return "checkbox";
         return "number";
+      },
+
+      onCheckbox(key: string, event: Event): void {
+        this.formValues[key] = Boolean(
+          (event.target as HTMLInputElement).checked,
+        );
       },
 
       // -- Загрузка ------------------------------------------------------
@@ -99,10 +106,13 @@ createApp(
         try {
           const data: SettingsResponse = await this.api("/admin/settings");
           this.sections = data.sections;
-          const values: Record<string, string> = {};
+          const values: Record<string, string | boolean> = {};
           for (const s of data.sections) {
             for (const f of s.fields) {
-              values[`${s.key}.${f.key}`] = String(f.value);
+              values[`${s.key}.${f.key}`] =
+                this.fieldType(f.key) === "checkbox"
+                  ? Boolean(f.value)
+                  : String(f.value);
             }
           }
           this.formValues = values;
@@ -117,8 +127,14 @@ createApp(
       async saveSection(si: number): Promise<void> {
         const section = this.sections[si];
         if (!section) return;
-        const payload: Record<string, string | number> = {};
+        const payload: Record<string, string | number | boolean> = {};
         for (const field of section.fields) {
+          if (this.fieldType(field.key) === "checkbox") {
+            payload[field.key] = Boolean(
+              this.formValues[`${section.key}.${field.key}`],
+            );
+            continue;
+          }
           const raw = (this.formValues[`${section.key}.${field.key}`] || "").trim();
           // Пустой «smtp_password» означает «не менять» — не отправляем его.
           if (field.key === "smtp_password" && raw === "") continue;

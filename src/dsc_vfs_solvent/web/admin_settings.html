@@ -50,7 +50,18 @@
               {{ field.label }}
               <code class="field__key" style="font-weight:400">{{ field.key }}</code>
             </label>
+            <template v-if="fieldType(field.key) === 'checkbox'">
+              <input
+                :id="'f-' + si + '-' + field.key"
+                type="checkbox"
+                class="input-checkbox"
+                :checked="Boolean(formValues[section.key + '.' + field.key])"
+                @change="onCheckbox(section.key + '.' + field.key, $event)"
+                :aria-label="field.label"
+              >
+            </template>
             <input
+              v-else
               :id="'f-' + si + '-' + field.key"
               v-model="formValues[section.key + '.' + field.key]"
               :type="fieldType(field.key)"

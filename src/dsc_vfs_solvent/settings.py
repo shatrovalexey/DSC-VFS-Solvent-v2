@@ -49,6 +49,10 @@ class AppSettings(BaseModel):
     # Срок действия одноразового кода подтверждения e-mail / сброса пароля
     # (секунды). По умолчанию 30 минут.
     code_ttl_seconds: int = Field(default=30 * 60, ge=60, le=24 * 3600)
+    # Проверять соединение с хранилищем (prepare) при сохранении учётной
+    # записи (POST/PATCH /api/accounts). Рекомендуется: отсекает неверные
+    # данные до создания записи.
+    verify_account_on_save: bool = Field(default=True)
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # SMTP для отправки писем (код подтверждения e-mail, восстановление пароля).
@@ -135,6 +139,7 @@ class AppSettings(BaseModel):
             "RATE_LIMIT_WINDOW": "rate_limit_window",
             "TOKEN_TTL_SECONDS": "token_ttl_seconds",
             "CODE_TTL_SECONDS": "code_ttl_seconds",
+            "VERIFY_ACCOUNT_ON_SAVE": "verify_account_on_save",
         }
         result: dict = {}
         for env_name, field in env_map.items():
