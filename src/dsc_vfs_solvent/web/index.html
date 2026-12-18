@@ -41,7 +41,7 @@
           <h2 id="auth-title">Вход</h2>
           <a href="/guide" class="btn btn--ghost btn--sm">Справка</a>
         </div>
-        <form class="form-row" @submit.prevent="login">
+        <form class="form-row" @submit.prevent="login" v-show="!need2fa">
           <div class="field">
             <label for="loginUsername">E-mail</label>
             <input id="loginUsername" v-model.trim="loginUsername" type="email" class="input" autocomplete="username" placeholder="you@example.com">
@@ -52,6 +52,15 @@
           </div>
           <button type="submit" class="btn">Войти</button>
           <button type="button" class="btn btn--secondary" @click="forgotPassword">Забыли пароль?</button>
+        </form>
+        <!-- Шаг 2FA: код из письма -->
+        <form v-if="need2fa" class="form-row" @submit.prevent="submit2fa">
+          <div class="field">
+            <label for="login2faCode">Код из письма</label>
+            <input id="login2faCode" v-model.trim="login2faCode" class="input" inputmode="numeric" maxlength="6" placeholder="6 цифр" autofocus>
+          </div>
+          <button type="submit" class="btn">Войти</button>
+          <button type="button" class="btn btn--secondary" @click="need2fa = false">Назад</button>
         </form>
         <hr class="divider">
         <form class="form-row" @submit.prevent="register">

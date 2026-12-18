@@ -162,6 +162,39 @@ class VerificationCode(Base):
     )
 
 
+class LoginChallenge(Base):
+    """Одноразовый вызов 2FA при входе в веб-интерфейс.
+
+    Создаётся на первом шаге входа (/auth/login) после проверки пароля,
+    при этом на e-mail отправляется код. Второй шаг (/auth/login-2fa)
+    сверяет код по challenge_id и выдаёт токен доступа. Запись одноразовая
+    и хранит только SHA-256 хеш кода.
+    """
+
+    __tablename__ = "login_challenges"
+
+    # Первичный ключ записи.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Случайный id вызова (возвращается клиенту на первом шаге входа).
+    challenge_id: Mapped[str] = mapped_column(
+        String(128), unique=True, nullable=False, index=True
+    )
+    # e-mail пользователя, для которого создан вызов.
+    username: Mapped[str] = mapped_column(
+        String(128), nullable=False, index=True
+    )
+    # SHA-256 хеш одноразового кода 2FA (сам код в БД не хранится).
+    code_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    # Дата создания вызова.
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # Дата истечения срока действия вызова (и кода).
+    expires_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
 class Account(Base):
     """Учётная запись внешнего хранилища (FTP/IMAP/WebDAV/S3/VK), принадлежит пользователю."""
 

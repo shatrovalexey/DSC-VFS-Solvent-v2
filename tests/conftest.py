@@ -53,13 +53,19 @@ def email() -> str:
 
 @pytest.fixture()
 def capture_code(monkeypatch) -> dict[str, str]:
-    """Перехватить отправку кода подтверждения и сохранить его."""
+    """Перехватить отправку кодов и сохранить их по назначению (purpose).
+
+    `captured["code"]` — последний отправленный код (для совместимости);
+    `captured[purpose]` — код конкретного назначения (verify_email,
+    login_2fa, reset_password и т.д.).
+    """
     captured: dict[str, str] = {}
-    monkeypatch.setattr(
-        auth_mod,
-        "send_code",
-        lambda settings, to, code, purpose: captured.setdefault("code", code),
-    )
+
+    def _capture(settings, to, code, purpose):  # noqa: ARG001
+        captured["code"] = code
+        captured[purpose] = code
+
+    monkeypatch.setattr(auth_mod, "send_code", _capture)
     return captured
 
 

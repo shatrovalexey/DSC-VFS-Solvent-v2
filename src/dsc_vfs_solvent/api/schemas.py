@@ -56,6 +56,20 @@ class AuthResponse(BaseModel):
     user: UserOut
 
 
+class Login2faRequest(BaseModel):
+    username: str = Field(description="E-mail пользователя")
+    code: str = Field(min_length=6, max_length=6, description="Код 2FA из письма")
+    challenge_id: str = Field(description="Вызов 2FA с первого шага входа")
+
+
+class LoginStep1Response(BaseModel):
+    """Ответ первого шага входа (2FA): требуется ввести код из письма."""
+
+    two_factor_required: bool = True
+    challenge_id: str = Field(description="Вызов 2FA для второго шага")
+    user: UserOut
+
+
 class MessageResponse(BaseModel):
     ok: bool = True
     message: str = ""

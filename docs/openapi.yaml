@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
   description: REST API клиента децентрализованного хранения данных
-  version: 2.22.0
+  version: 2.23.0
 paths:
   /api/auth/register:
     post:
@@ -194,12 +194,39 @@ paths:
       tags:
       - core
       summary: Login
+      description: Первый шаг входа (2FA) — проверяет пароль, отправляет код на e-mail и возвращает challenge_id (токен не выдаётся).
       operationId: login_api_auth_login_post
       requestBody:
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/LoginRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginStep1Response'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/auth/login-2fa:
+    post:
+      tags:
+      - core
+      summary: Login 2FA
+      description: Второй шаг входа (2FA) — сверяет код из письма с challenge_id и выдаёт токен доступа.
+      operationId: login_2fa_api_auth_login_2fa_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login2faRequest'
         required: true
       responses:
         '200':
@@ -1987,6 +2014,43 @@ components:
       - username
       - password
       title: LoginRequest
+    Login2faRequest:
+      properties:
+        username:
+          type: string
+          title: Username
+          description: E-mail пользователя
+        code:
+          type: string
+          title: Code
+          description: Код 2FA из письма
+        challenge_id:
+          type: string
+          title: Challenge Id
+          description: Вызов 2FA с первого шага входа
+      type: object
+      required:
+      - code
+      - challenge_id
+      - username
+      title: Login2faRequest
+    LoginStep1Response:
+      properties:
+        two_factor_required:
+          type: boolean
+          title: Two Factor Required
+          default: true
+        challenge_id:
+          type: string
+          title: Challenge Id
+          description: Вызов 2FA для второго шага
+        user:
+          $ref: '#/components/schemas/UserOut'
+      type: object
+      required:
+      - challenge_id
+      - user
+      title: LoginStep1Response
     MessageResponse:
       properties:
         ok:

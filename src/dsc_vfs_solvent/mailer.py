@@ -35,6 +35,14 @@ def send_code(settings: AppSettings, to_email: str, code: str, purpose: str) -> 
             f"При следующем входе система попросит сменить его.\n"
             f"Если вы не запрашивали восстановление — проигнорируйте письмо."
         )
+    elif purpose == "login_2fa":
+        subject = "Децентрализованное невидимое хранилище: код входа"
+        body = (
+            f"Здравствуйте!\n\n"
+            f"Ваш одноразовый код для входа: {code}\n\n"
+            f"Никому не сообщайте его. Код действителен ограниченное время.\n"
+            f"Если вы не пытались войти — проигнорируйте письмо."
+        )
     else:
         subject = "dsc-vfs-solvent: подтверждение e-mail"
         body = (
@@ -43,6 +51,14 @@ def send_code(settings: AppSettings, to_email: str, code: str, purpose: str) -> 
             f"Ваш код подтверждения: {code}\n\n"
             f"Введите его в форме регистрации, чтобы завершить создание аккаунта.\n"
             f"Код действителен 30 минут."
+        )
+
+    # 2FA-вход (login_2fa) — код доставляется ТОЛЬКО через SMTP.
+    # Без настроенной почты письмо не отправляется, код в лог не печатается.
+    if purpose == "login_2fa" and not settings.smtp_host:
+        raise RuntimeError(
+            "SMTP не настроен: невозможно отправить код входа (2FA). "
+            "Укажите SMTP_HOST/SMTP_PORT и учётные данные."
         )
 
     if not settings.smtp_host:

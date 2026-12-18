@@ -25,6 +25,7 @@ from dsc_vfs_solvent.models import (
     FileItem,
     FileNode,
     Folder,
+    LoginChallenge,
     PublicLink,
     ShareDownload,
     UploadTask,
@@ -438,6 +439,59 @@ class Database:
                 return False
             s.delete(code)
             return True
+
+    # -- 2FA вход (login challenges) --------------------------------------
+
+    def create_login_challenge(
+        self, challenge_id: str, username: str, code_hash: str, ttl: int
+    ) -> LoginChallenge:
+        """Сохранить одноразовый вызов 2FA для входа.
+
+        Создаётся на первом шаге входа (/auth/login) после проверки пароля.
+        Старые неиспользованные вызовы этого пользователя удаляются.
+        """
+        with self.session() as s:
+            s.execute(
+                delete(LoginChallenge).where(LoginChallenge.username == username)
+            )
+            challenge_id_db = self._insert(
+                s,
+                LoginChallenge(
+                    challenge_id=challenge_id,
+                    username=username,
+                    code_hash=code_hash,
+                    expires_at=dt.datetime.now(dt.timezone.utc)
+                    + dt.timedelta(seconds=ttl),
+                ),
+            )
+        result = self.get(LoginChallenge, challenge_id_db)
+        if result is None:
+            raise RuntimeError("Не удалось сохранить вызов 2FA")
+        return result
+
+    def get_login_challenge(
+        self, challenge_id: str, username: str
+    ) -> LoginChallenge | None:
+        """Найти незахваченный (не истёкший) вызов 2FA по id и e-mail."""
+        now = dt.datetime.now(dt.timezone.utc)
+        with self.session() as s:
+            return s.scalar(
+                select(LoginChallenge).where(
+                    LoginChallenge.challenge_id == challenge_id,
+                    LoginChallenge.username == username,
+                    LoginChallenge.expires_at > now,
+                )
+            )
+
+    def consume_login_challenge(self, challenge_id: str) -> bool:
+        """Удалить вызов 2FA (одноразовое использование)."""
+        with self.session() as s:
+            s.execute(
+                delete(LoginChallenge).where(
+                    LoginChallenge.challenge_id == challenge_id
+                )
+            )
+        return True
 
     # -- Общие хелперы ----------------------------------------------------
 

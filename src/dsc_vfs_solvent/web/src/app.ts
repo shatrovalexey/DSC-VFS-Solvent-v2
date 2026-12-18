@@ -252,6 +252,10 @@ createApp(
         regPassword: "",
         verifyCode: "",
         needVerify: false,
+        // 2FA вход (два шага: пароль → код из письма)
+        need2fa: false,
+        loginChallengeId: "",
+        login2faCode: "",
         // Смена пароля
         newPass: "",
         newPassConfirm: "",
@@ -446,7 +450,41 @@ createApp(
             method: "POST",
             body: JSON.stringify({ username, password }),
           });
+          if (data.two_factor_required) {
+            // Шаг 1 пройден: ждём ввод кода из письма.
+            this.loginChallengeId = data.challenge_id;
+            this.loginPassword = "";
+            this.need2fa = true;
+            this.toast("Код входа отправлен на e-mail");
+            this.verifyCode = "";
+            return;
+          }
           this.handleAuthResponse(data);
+          this.toast("Добро пожаловать!");
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async submit2fa(): Promise<void> {
+        const username = this.loginUsername.trim();
+        const code = this.login2faCode.trim();
+        if (!this.loginChallengeId || !code) {
+          this.toast("Введите код из письма", true);
+          return;
+        }
+        try {
+          const data = await this.api("/auth/login-2fa", {
+            method: "POST",
+            body: JSON.stringify({
+              username,
+              code,
+              challenge_id: this.loginChallengeId,
+            }),
+          });
+          this.handleAuthResponse(data);
+          this.need2fa = false;
+          this.login2faCode = "";
           this.toast("Добро пожаловать!");
         } catch (e) {
           this.toast((e as Error).message, true);

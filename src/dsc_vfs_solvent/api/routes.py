@@ -49,7 +49,9 @@ from dsc_vfs_solvent.api.schemas import (
     DeleteAccountRequest,
     FileNodeOut,
     FileOut,
+    Login2faRequest,
     LoginRequest,
+    LoginStep1Response,
     MessageResponse,
     FolderCreate,
     FileMove,
@@ -253,18 +255,55 @@ def delete_my_account(
     return MessageResponse(message=message)
 
 
-@router.post("/auth/login", response_model=AuthResponse)
+@router.post("/auth/login", response_model=LoginStep1Response)
 def login(
     request: Request,
     payload: LoginRequest,
     limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
-) -> AuthResponse:
+) -> LoginStep1Response:
+    """Первый шаг входа (2FA): проверить пароль и отправить код на e-mail.
+
+    Токен не выдаётся — клиент получает challenge_id и вводит код из письма
+    на втором шаге (/auth/login-2fa).
+    """
     check_auth_rate(limiter, f"login:{request.client.host if request.client else '?'}")
     try:
-        user, token = auth.login(
-            db, payload.username, payload.password, token_ttl=settings.token_ttl_seconds
+        user, challenge_id = auth.login(
+            db,
+            settings,
+            payload.username,
+            payload.password,
+            token_ttl=settings.token_ttl_seconds,
+        )
+    except auth.AuthError as exc:
+        raise _auth_fail(exc, 401) from exc
+    return LoginStep1Response(
+        two_factor_required=True,
+        challenge_id=challenge_id,
+        user=UserOut.model_validate(user),
+    )
+
+
+@router.post("/auth/login-2fa", response_model=AuthResponse)
+def login_2fa(
+    request: Request,
+    payload: Login2faRequest,
+    limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
+    db: Annotated[Database, Depends(get_db)],
+    settings: SettingsDep,
+) -> AuthResponse:
+    """Второй шаг входа (2FA): сверить код из письма и выдать токен."""
+    check_auth_rate(limiter, f"login2fa:{request.client.host if request.client else '?'}")
+    try:
+        user, token = auth.complete_2fa_login(
+            db,
+            settings,
+            payload.username,
+            payload.code,
+            payload.challenge_id,
+            token_ttl=settings.token_ttl_seconds,
         )
     except auth.AuthError as exc:
         raise _auth_fail(exc, 401) from exc

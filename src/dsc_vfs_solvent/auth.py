@@ -115,16 +115,13 @@ def verify_email(db: Database, username: str, code: str) -> User:
     return user
 
 
-def login(
-    db: Database,
-    username: str,
-    password: str,
-    token_ttl: int,
-) -> tuple[User, str]:
-    """Проверить пароль и выпустить новый токен доступа.
+def _authenticate_credentials(
+    db: Database, username: str, password: str
+) -> User:
+    """Проверить e-mail/пароль и статус пользователя; вернуть пользователя.
 
-    token_ttl (секунды) — срок действия токена, берётся вызывающим кодом из
-    AppSettings.token_ttl_seconds (единый источник в settings.py).
+    Используется обоими шагами 2FA-входа. Исключает неверные учётные данные,
+    неподтверждённый/забаненный e-mail.
     """
     user = db.get_user_by_username(username.strip().lower())
     if user is None or not crypto.verify_password(password, user.password_hash):
@@ -134,10 +131,62 @@ def login(
     if user.banned:
         # Бан действует до конца месяца установки и снимается автоматически
         # в начале следующего месяца.
-        if user.banned_until is not None and user.banned_until <= dt.datetime.now(dt.timezone.utc):
+        if user.banned_until is not None and user.banned_until <= dt.datetime.now(
+            dt.timezone.utc
+        ):
             db.set_user_banned(user.id, banned=False)
         else:
             raise AuthError("Пользователь забанен")
+    return user
+
+
+def login(
+    db: Database,
+    settings: AppSettings,
+    username: str,
+    password: str,
+    token_ttl: int,
+) -> tuple[User, str]:
+    """Первый шаг входа (2FA): проверить пароль и выдать challenge.
+
+    При верном пароле на e-mail отправляется одноразовый код 2FA, а клиенту
+    возвращается `challenge_id` (срок `code_ttl`). Токен НЕ выдаётся — второй
+    шаг выполняет `complete_2fa_login`. WebDAV/Basic этот путь не использует.
+    """
+    user = _authenticate_credentials(db, username, password)
+    code = generate_code()
+    challenge_id = generate_token()
+    db.create_login_challenge(
+        challenge_id,
+        user.username,
+        hash_token(code),
+        ttl=settings.code_ttl_seconds,
+    )
+    send_code(settings, user.username, code, "login_2fa")
+    return user, challenge_id
+
+
+def complete_2fa_login(
+    db: Database,
+    settings: AppSettings,
+    username: str,
+    code: str,
+    challenge_id: str,
+    token_ttl: int,
+) -> tuple[User, str]:
+    """Второй шаг входа (2FA): сверить код c challenge и выдать токен.
+
+    Код одноразовый: при успехе challenge удаляется. Проверяет соответствие
+    challenge_id указанному e-mail.
+    """
+    username = username.strip().lower()
+    challenge = db.get_login_challenge(challenge_id, username)
+    if challenge is None or challenge.code_hash != hash_token(code.strip()):
+        raise AuthError("Неверный или истёкший код 2FA")
+    db.consume_login_challenge(challenge_id)
+    user = db.get_user_by_username(username)
+    if user is None or user.banned:
+        raise AuthError("Пользователь забанен")
     token = generate_token()
     db.create_token(user.id, hash_token(token), ttl=token_ttl)
     return user, token

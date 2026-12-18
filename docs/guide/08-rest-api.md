@@ -12,7 +12,8 @@
 | --- | --- | --- |
 | POST | `/api/auth/register` | Регистрация по e-mail (отправляет код подтверждения) |
 | POST | `/api/auth/verify` | Подтвердить e-mail кодом из письма, получить токен |
-| POST | `/api/auth/login` | Вход, получение токена |
+| POST | `/api/auth/login` | Первый шаг входа (2FA): проверить пароль, отправить код на e-mail, вернуть `challenge_id` (токен не выдаётся) |
+| POST | `/api/auth/login-2fa` | Второй шаг входа (2FA): ввести код из письма с `challenge_id`, получить токен |
 | POST | `/api/auth/logout` | Выход, отзыв токена |
 | POST | `/api/auth/change-password` | Сменить пароль (нужен текущий) |
 | POST | `/api/auth/forgot-password` | Восстановление пароля (случайный на e-mail); опц. заголовок `X-VFS-Key` — переобёртка паролей аккаунтов новым ключом |
