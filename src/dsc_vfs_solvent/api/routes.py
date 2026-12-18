@@ -1069,7 +1069,7 @@ def create_folder(
 
 @router.patch("/files/folders/{folder_id}", response_model=FolderOut)
 def rename_folder(
-    folder_id: int,
+    folder_id: str,
     payload: FolderRename,
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
@@ -1092,7 +1092,7 @@ def rename_folder(
 
 @router.post("/files/folders/{folder_id}/move", response_model=FolderOut)
 def move_folder(
-    folder_id: int,
+    folder_id: str,
     payload: FolderMove,
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
@@ -1115,7 +1115,7 @@ def move_folder(
 
 @router.delete("/files/folders/{folder_id}", response_model=MessageResponse)
 def delete_folder(
-    folder_id: int,
+    folder_id: str,
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
 ) -> MessageResponse:

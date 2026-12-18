@@ -33,13 +33,13 @@ interface FileItem {
   size: number;
   replication: string;
   folder: string;
-  folder_id: number | null;
+  folder_id: string | null;
   created_at: string;
 }
 
 interface FolderItem {
   id: number;
-  parent_id: number | null;
+  parent_id: string | null;
   name: string;
   path: string;
   created_at: string;
@@ -583,7 +583,7 @@ createApp(
         }
       },
 
-      folderTargetId(): number | null {
+      folderTargetId(): string | null {
         const cur = this.folderTree.find((f: FolderItem) => f.path === this.currentFolder);
         return cur ? cur.id : null;
       },

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: dsc-vfs-solvent API
   description: REST API клиента децентрализованного хранения данных
-  version: 2.16.0
+  version: 2.17.0
 paths:
   /api/auth/register:
     post:
@@ -828,7 +828,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: Folder Id
       requestBody:
         required: true
@@ -862,7 +862,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: Folder Id
       responses:
         '200':
@@ -891,7 +891,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: Folder Id
       requestBody:
         required: true
@@ -1607,7 +1607,7 @@ components:
           default: ''
         folder_id:
           anyOf:
-          - type: integer
+          - type: string
           - type: 'null'
           title: Folder Id
         created_at:
@@ -1631,7 +1631,7 @@ components:
           title: Name
         parent_id:
           anyOf:
-          - type: integer
+          - type: string
           - type: 'null'
           title: Parent Id
       type: object
@@ -1643,7 +1643,7 @@ components:
       properties:
         parent_id:
           anyOf:
-          - type: integer
+          - type: string
           - type: 'null'
           title: Parent Id
       type: object
@@ -1652,11 +1652,11 @@ components:
     FolderOut:
       properties:
         id:
-          type: integer
+          type: string
           title: Id
         parent_id:
           anyOf:
-          - type: integer
+          - type: string
           - type: 'null'
           title: Parent Id
         name:

@@ -112,7 +112,7 @@ class FileOut(BaseModel):
     checksum: str
     replication: str = "low"
     folder: str = ""
-    folder_id: int | None = None
+    folder_id: str | None = None
     created_at: dt.datetime
 
 
@@ -121,8 +121,8 @@ class FolderOut(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    id: int
-    parent_id: int | None
+    id: str
+    parent_id: str | None
     name: str
     path: str = ""
     created_at: dt.datetime
@@ -132,7 +132,7 @@ class FolderCreate(BaseModel):
     """Создание папки."""
 
     name: str = Field(min_length=1, max_length=255)
-    parent_id: int | None = None
+    parent_id: str | None = None
 
 
 class FolderRename(BaseModel):
@@ -144,7 +144,7 @@ class FolderRename(BaseModel):
 class FolderMove(BaseModel):
     """Перемещение папки в другого родителя (None — корень)."""
 
-    parent_id: int | None = None
+    parent_id: str | None = None
 
 
 class FileNodeOut(BaseModel):

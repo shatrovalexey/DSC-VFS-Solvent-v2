@@ -489,7 +489,7 @@ class Database:
 
     # -- Папки (дерево) ----------------------------------------------------
 
-    def folder(self, folder_id: int, user_id: int) -> Folder | None:
+    def folder(self, folder_id: str, user_id: int) -> Folder | None:
         """Папка пользователя по id (проверяет владельца)."""
         with self.session() as s:
             return s.scalar(
@@ -499,7 +499,7 @@ class Database:
                 )
             )
 
-    def folder_path(self, folder_id: int, user_id: int) -> str:
+    def folder_path(self, folder_id: str, user_id: int) -> str:
         """Строковый путь папки от корня (например "work/reports").
 
         Строится по цепочке parent-ссылок; корень папки даёт "". Для
@@ -521,7 +521,7 @@ class Database:
             return "/".join(reversed(parts))
 
     def create_folder(
-        self, user_id: int, name: str, parent_id: int | None = None
+        self, user_id: int, name: str, parent_id: str | None = None
     ) -> Folder:
         """Создать папку у пользователя (в родителе, по умолчанию в корне).
 
@@ -538,7 +538,7 @@ class Database:
             return folder
 
     def rename_folder(
-        self, folder_id: int, user_id: int, new_name: str
+        self, folder_id: str, user_id: int, new_name: str
     ) -> Folder | None:
         """Переименовать папку (обновляет пути дочерних папок и файлов)."""
         new_name = new_name.strip().replace("/", "").replace("\\", "")
@@ -592,7 +592,7 @@ class Database:
             )
 
     def move_folder(
-        self, folder_id: int, user_id: int, new_parent_id: int | None
+        self, folder_id: str, user_id: int, new_parent_id: str | None
     ) -> Folder | None:
         """Переместить папку в другую родительскую (None — корень)."""
         with self.session() as s:
@@ -619,7 +619,7 @@ class Database:
             self._recompute_subtree_paths(s, folder, user_id)
             return folder
 
-    def delete_folder(self, folder_id: int, user_id: int) -> bool:
+    def delete_folder(self, folder_id: str, user_id: int) -> bool:
         """Удалить папку и всё её поддерево.
 
         Файлы, лежащие в поддереве, переносятся в корень (folder_id=NULL,
@@ -646,7 +646,7 @@ class Database:
             )
             return True
 
-    def folder_subtree_ids(self, folder_id: int, user_id: int) -> set[int]:
+    def folder_subtree_ids(self, folder_id: str, user_id: int) -> set[str]:
         """Множество id папки и всех её потомков (для владельца)."""
         with self.session() as s:
             root = s.scalar(
@@ -657,7 +657,7 @@ class Database:
             )
             if root is None:
                 return set()
-            ids: set[int] = {root.id}
+            ids: set[str] = {root.id}
             stack = [root]
             while stack:
                 n = stack.pop()
@@ -668,7 +668,7 @@ class Database:
 
     def ensure_folder_by_path(
         self, user_id: int, path: str
-    ) -> int | None:
+    ) -> str | None:
         """Найти или создать папку по строковому пути (mkdir -p).
 
         Возвращает folder_id конечной папки или None, если путь пуст/корень.
@@ -680,7 +680,7 @@ class Database:
         segments = [p for p in path.split("/") if p]
         if not segments:
             return None
-        parent_id: int | None = None
+        parent_id: str | None = None
         with self.session() as s:
             for seg in segments:
                 seg = seg.strip()

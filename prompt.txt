@@ -129,7 +129,7 @@ docs/
     openapi.yaml                # OpenAPI 3.1 спецификация REST API
     postman_collection.json     # коллекция Postman
 src/dsc_vfs_solvent/
-    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.16.0)
+    __init__.py                 # версия читается из pyproject.toml (__version__, fallback 2.17.0)
     auth.py                     # регистрация, вход, токены, админ-проверка
     crypto.py                   # AES-256-CFB/GCM, PBKDF2, Argon2id-пароли, RSA-OAEP, master-ключи
     db.py                       # SQLAlchemy 2.0 (PostgreSQL), фильтрация по user_id, транзакции
@@ -543,9 +543,17 @@ sqlalchemy>=2.0, psycopg[binary]>=3.1, pycryptodome>=3.20, paramiko>=3.4,
 python-multipart>=0.0.9, argon2-cffi>=23.1 (Argon2id для паролей),
 alembic>=1.20 (миграции схемы БД).
 Dev: ruff. Entry point CLI отсутствует (только веб-интерфейс).
-Версия проекта: 2.16.0.
+Версия проекта: 2.17.0.
 
 ## История версий
+
+* **v2.17.0** — непредсказуемый идентификатор папки:
+  * `folders.id` — `UUID4` (String 36) вместо `Integer` автоинкремента;
+    `parent_id` и `file_items.folder_id` ссылаются на него.
+  * миграция `0008_folders_uid`: перенос существующих папок на UUID (иерархия
+    и связи сохранены через временную таблицу соответствий);
+  * API (schemas/routes/db) и веб-интерфейс — папки по UUID id.
+  Версия — 2.17.0.
 
 * **v2.16.0** — «честная работа с папками» (подготовка к WebDAV):
   * **`models.py`**: новый ORM-класс `Folder` (дерево: `id`, `user_id`,

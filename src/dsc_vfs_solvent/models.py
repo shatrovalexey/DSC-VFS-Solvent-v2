@@ -7,9 +7,15 @@
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+
+def default_uid() -> str:
+    """Непредсказуемый идентификатор (UUID4) для внешних ключей/путей."""
+    return str(uuid.uuid4())
 
 
 class Base(DeclarativeBase):
@@ -205,14 +211,15 @@ class Folder(Base):
 
     __tablename__ = "folders"
 
-    # Первичный ключ записи папки.
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Первичный ключ папки — непредсказуемый UUID4 (внешние пути/WebDAV
+    # не должны раскрывать счётчик и позволять перебор).
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=default_uid)
     # Владелец папки; при удалении пользователя каскадом.
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Родительская папка; NULL — корневая папка пользователя.
-    parent_id: Mapped[int | None] = mapped_column(
+    parent_id: Mapped[str | None] = mapped_column(
         ForeignKey("folders.id", ondelete="CASCADE"), nullable=True, index=True
     )
     # Имя папки (без пути и разделителей).
@@ -256,7 +263,7 @@ class FileItem(Base):
     # фильтра). Канонический источник иерархии — ссылка folder_id.
     folder: Mapped[str] = mapped_column(String(1024), default="", nullable=False, index=True)
     # Папка (дерево), в которой лежит файл; NULL — корень.
-    folder_id: Mapped[int | None] = mapped_column(
+    folder_id: Mapped[str | None] = mapped_column(
         ForeignKey("folders.id", ondelete="SET NULL"), nullable=True, index=True
     )
     # Размер файла в байтах.

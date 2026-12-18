@@ -100,7 +100,7 @@ def test_delete_folder(client, verified_token):
 def test_delete_missing_folder_404(client, verified_token):
     """Удаление несуществующей/чужой папки — 404."""
     resp = client.delete(
-        "/api/files/folders/999999",
+        "/api/files/folders/00000000-0000-0000-0000-000000000000",
         headers=_headers(verified_token),
     )
     assert resp.status_code == 404
