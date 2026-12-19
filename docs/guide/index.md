@@ -22,6 +22,7 @@
 | 12 | [Тестирование](12-testing.md) | pytest, фикстуры |
 | 13 | [История версий](13-changelog.md) | Что менялось по версиям |
 | 14 | [VK: получение access_token](14-vk-access-token.md) | Как получить токен с правом docs для драйвера VK |
+| 15 | [Подключение хранилищ: где взять данные](15-storage-credentials.md) | Данные для FTP/FTPS/SFTP/IMAP/WebDAV/S3/SMB/VK |
 
 ---
 
