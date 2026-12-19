@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Union
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -255,22 +255,23 @@ def delete_my_account(
     return MessageResponse(message=message)
 
 
-@router.post("/auth/login", response_model=LoginStep1Response)
+@router.post("/auth/login", response_model=Union[AuthResponse, LoginStep1Response])
 def login(
     request: Request,
     payload: LoginRequest,
     limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
-) -> LoginStep1Response:
-    """Первый шаг входа (2FA): проверить пароль и отправить код на e-mail.
+) -> Union[AuthResponse, LoginStep1Response]:
+    """Вход.
 
-    Токен не выдаётся — клиент получает challenge_id и вводит код из письма
-    на втором шаге (/auth/login-2fa).
+    В dev (APP_ENV=dev) — выдаёт токен сразу (2FA отключена). В prod —
+    проверяет пароль и отправляет код 2FA на e-mail, возвращая challenge_id
+    (токен не выдаётся; второй шаг — /auth/login-2fa).
     """
     check_auth_rate(limiter, f"login:{request.client.host if request.client else '?'}")
     try:
-        user, challenge_id = auth.login(
+        user, challenge_id, token = auth.login(
             db,
             settings,
             payload.username,
@@ -279,6 +280,8 @@ def login(
         )
     except auth.AuthError as exc:
         raise _auth_fail(exc, 401) from exc
+    if token is not None:
+        return AuthResponse(token=token, user=UserOut.model_validate(user))
     return LoginStep1Response(
         two_factor_required=True,
         challenge_id=challenge_id,

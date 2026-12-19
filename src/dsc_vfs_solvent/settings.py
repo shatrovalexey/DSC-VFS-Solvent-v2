@@ -83,6 +83,9 @@ class AppSettings(BaseModel):
     # в конфигурации сервера, в БД не попадает.
     master_key: str = ""
     log_level: str = "INFO"
+    # Режим окружения: "prod" (по умолчанию) или "dev".
+    # В dev 2FA-вход отключён (код не требуется); в prod — обязателен через SMTP.
+    app_env: str = "prod"
     # Файл лога с ротацией (пусто — писать только в stdout).
     # По умолчанию логи пишутся и в stdout, и в этот файл (data/logs).
     log_file: Path = Path("data/logs/dsc_vfs_solvent.log")
@@ -116,6 +119,11 @@ class AppSettings(BaseModel):
         if self.api_host not in ("localhost", "127.0.0.1", "::1"):
             hosts.append("localhost")
         return hosts
+
+    @property
+    def is_dev(self) -> bool:
+        """Режим разработки (APP_ENV=dev)."""
+        return self.app_env.strip().lower() == "dev"
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -185,6 +193,7 @@ class AppSettings(BaseModel):
             "SMTP_PASSWORD": "smtp_password",
             "SMTP_FROM": "smtp_from",
             "LOG_LEVEL": "log_level",
+            "APP_ENV": "app_env",
             "LOG_FILE": "log_file",
             "LOG_MAX_BYTES": "log_max_bytes",
             "LOG_BACKUP_COUNT": "log_backup_count",

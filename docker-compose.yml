@@ -32,6 +32,8 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-noreply@ashatrov.ru}
+      # Режим окружения: prod (2FA обязательна, требует SMTP) или dev (2FA отключена).
+      APP_ENV: ${APP_ENV:-prod}
     volumes:
       # Данные приложения целиком: config/settings.json (RSA/master-ключи,
       # генерируются при первом старте) и data/tls (HTTPS- и mTLS-сертификаты,

@@ -146,14 +146,22 @@ def login(
     username: str,
     password: str,
     token_ttl: int,
-) -> tuple[User, str]:
-    """Первый шаг входа (2FA): проверить пароль и выдать challenge.
+) -> tuple[User, str | None, str | None]:
+    """Вход: проверить пароль; выдать токен или требовать 2FA.
 
-    При верном пароле на e-mail отправляется одноразовый код 2FA, а клиенту
-    возвращается `challenge_id` (срок `code_ttl`). Токен НЕ выдаётся — второй
-    шаг выполняет `complete_2fa_login`. WebDAV/Basic этот путь не использует.
+    * dev (`settings.is_dev`) — токен выдаётся сразу (2FA отключена);
+    * prod — на e-mail отправляется код 2FA, клиенту возвращается
+      `challenge_id` (второй шаг — `complete_2fa_login`).
+
+    Возвращает (user, challenge_id, token): в prod challenge_id не None,
+    а token None; в dev — наоборот.
     """
     user = _authenticate_credentials(db, username, password)
+    if settings.is_dev:
+        token = generate_token()
+        db.create_token(user.id, hash_token(token), ttl=token_ttl)
+        return user, None, token
+
     code = generate_code()
     challenge_id = generate_token()
     db.create_login_challenge(
@@ -163,7 +171,7 @@ def login(
         ttl=settings.code_ttl_seconds,
     )
     send_code(settings, user.username, code, "login_2fa")
-    return user, challenge_id
+    return user, challenge_id, None
 
 
 def complete_2fa_login(

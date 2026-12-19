@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pytest
 
+from dsc_vfs_solvent.api.main import app
+
 PASSWORD = "secret-pass-123"
 
 
@@ -144,6 +146,43 @@ def test_login_2fa_unknown_challenge(client, email, capture_code):
         },
     )
     assert resp.status_code == 401, resp.text
+
+
+def test_login_in_dev_mode_returns_token_immediately(client, email, capture_code):
+    """В dev (APP_ENV=dev) 2FA отключена: /auth/login выдаёт токен сразу."""
+    from dsc_vfs_solvent.api import deps
+    from dsc_vfs_solvent.settings import AppSettings
+
+    dev_settings = AppSettings.load().model_copy(update={"app_env": "dev"})
+    app.dependency_overrides[deps.get_app_settings] = lambda: dev_settings
+    try:
+        # Зарегистрироваться и подтвердить e-mail в prod-режиме? Нет: register
+        # не зависит от app_env; создаём пользователя и подтверждаем.
+        client.post(
+            "/api/auth/register",
+            json={"username": email, "password": PASSWORD},
+        )
+        client.post(
+            "/api/auth/verify",
+            json={"username": email, "code": capture_code["code"]},
+        )
+        resp = client.post(
+            "/api/auth/login",
+            json={"username": email, "password": PASSWORD},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["token"] != ""
+        assert "two_factor_required" not in body
+        # Токен действует.
+        me = client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {body['token']}"},
+        )
+        assert me.status_code == 200
+        assert me.json()["username"] == email
+    finally:
+        app.dependency_overrides.pop(deps.get_app_settings, None)
 
 
 def test_logout_revokes_token(client, verified_token):

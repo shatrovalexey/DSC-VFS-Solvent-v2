@@ -66,6 +66,7 @@ docker compose logs -f nginx      # nginx
 | `SMTP_HOST` / `SMTP_PORT` | пусто / `587` | SMTP для писем (если пусто — лог-режим) |
 | `SMTP_USER` / `SMTP_PASSWORD` | пусто | Учётные данные SMTP |
 | `SMTP_FROM` | `noreply@ashatrov.ru` | Отправитель писем |
+| `APP_ENV` | `prod` | Режим окружения (`dev`/`prod`). В `prod` вход требует 2FA через e-mail (нужен SMTP); в `dev` 2FA отключена |
 | `UPLOAD_WORKERS` | `4` | Макс. число параллельных фоновых загрузок файлов |
 | `RATE_LIMIT_MAX` | `20` | Макс. запросов к auth-эндпоинтам за окно |
 | `RATE_LIMIT_WINDOW` | `60` | Окно ограничения частоты запросов, сек |
