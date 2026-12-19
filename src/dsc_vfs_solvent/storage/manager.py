@@ -640,21 +640,32 @@ class StorageManager:
                     ): position
                     for position, replicas in nodes_by_position.items()
                 }
-                # Дожидаемся позиций строго по порядку; потом успевающие
-                # позже файлы уже лежат готовыми в очереди или на диске.
-                # Параллельно накапливаем SHA-256 для проверки контрольной суммы.
+                # Отдаём части строго по порядку позиций. Работники кладут в
+                # очередь `ready` результат в порядке завершения (не в порядке
+                # позиций), поэтому здесь копим готовые результаты и отдаём
+                # подряд идущие позиции, начиная с текущей `next_pos`. Это
+                # гарантирует корректный порядок байтов файла независимо от
+                # того, в каком порядке завершились параллельные задачи.
                 hasher = hashlib.sha256()
-                for _ in range(total_positions):
+                received: dict[int, Path] = {}
+                next_pos = 0
+                remaining = total_positions
+                while remaining > 0:
                     position, result = ready.get()
                     if isinstance(result, BaseException):
                         raise StorageError(
                             f"Ошибка при скачивании файла: {result}"
                         ) from result
-                    with result.open("rb") as pf:
-                        data = pf.read()
-                        hasher.update(data)
-                        yield data
-                    result.unlink(missing_ok=True)
+                    received[position] = result
+                    while next_pos in received:
+                        part_path = received.pop(next_pos)
+                        with part_path.open("rb") as pf:
+                            data = pf.read()
+                            hasher.update(data)
+                            yield data
+                        part_path.unlink(missing_ok=True)
+                        next_pos += 1
+                        remaining -= 1
                 # Проверка контрольной суммы восстановленного файла (SHA-256).
                 # Если она задана и не совпадает — данные повреждены.
                 actual = hasher.hexdigest()
