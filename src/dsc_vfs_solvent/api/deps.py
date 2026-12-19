@@ -16,6 +16,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from dsc_vfs_solvent import auth, crypto, ratelimit
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
+from dsc_vfs_solvent.keyring_server import KeyRingClient
 from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.models import Account, User
 from dsc_vfs_solvent.settings import AppSettings
@@ -255,6 +256,8 @@ class _AppState:
         self.proxy_transport: ProxyTransport | None = None
         # Изолированный worker-процесс для операций с частями файлов.
         self.chunk_worker: ChunkWorkerClient | None = None
+        # Изолированный key-ring-процесс: хранитель user_key и расшифровки паролей.
+        self.keyring_client: KeyRingClient | None = None
         # Ограниченный пул потоков для фоновых задач загрузки файлов.
         # Ограничивает число параллельных воркеров (см. upload_workers),
         # чтобы не исчерпать пул соединений к БД и хранилищам.
@@ -385,6 +388,16 @@ def get_chunk_worker() -> ChunkWorkerClient | None:
     return app_state.chunk_worker
 
 
+def get_keyring_client() -> KeyRingClient | None:
+    """Вернуть key-ring-процесс (хранитель ключей) или None, если он выключен.
+
+    Создаётся и запускается в `bootstrap` при `settings.keyring_enabled`.
+    Позволяет расшифровать пароль аккаунта без передачи `user_key` в основной
+    процесс или worker: наружу отдаётся только расшифрованный пароль.
+    """
+    return app_state.keyring_client
+
+
 def release_op_slot(user_id: int) -> None:
     """Освободить слот активной операции пользователя."""
     with app_state.ops_lock:
@@ -458,6 +471,13 @@ def bootstrap(settings: AppSettings) -> None:
         worker = ChunkWorkerClient(settings, fallback_mode=settings.worker_fallback)
         app_state.chunk_worker = worker
         worker.start()
+    # Изолированный key-ring-процесс (хранитель ключей) — если включён. Держит
+    # RSA-приватный ключ и расшифрованные user_key отдельно от основного
+    # процесса; наружу отдаёт только расшифрованный пароль аккаунта.
+    if settings.keyring_enabled:
+        client = KeyRingClient(settings)
+        app_state.keyring_client = client
+        client.start()
 
 
 def stop_workers() -> None:
@@ -466,6 +486,12 @@ def stop_workers() -> None:
     if worker is not None:
         worker.stop()
         app_state.chunk_worker = None
+    # Останавливаем key-ring отдельно (после worker, чтобы загрузка успела
+    # расшифровать пароли, если они ещё нужны при завершении).
+    keyring = app_state.keyring_client
+    if keyring is not None:
+        keyring.stop()
+        app_state.keyring_client = None
 
 
 def _clear_stuck_uploads(settings: AppSettings) -> None:

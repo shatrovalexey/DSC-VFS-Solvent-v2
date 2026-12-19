@@ -124,6 +124,11 @@ class AppSettings(BaseModel):
     # "strict"— если worker включён, но не отвечает/падает — операция завершается
     #           явной ошибкой, инiline-фолбэк не используется.
     worker_fallback: str = "auto"
+    # Запускать изолированный key-ring-процесс: хранитель user_key и RSA-ключей.
+    # Он сам RSA-расшифровывает user_key из X-VFS-Key и расшифровывает пароли
+    # аккаунтов; расшифрованный user_key не покидает key-ring. Пусто/False —
+    # ключи обрабатываются в основном процессе (KeyRingStore как раньше).
+    keyring_enabled: bool = False
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # Имена/IP, добавляемые в Subject Alternative Name сертификата (SAN).
@@ -277,6 +282,7 @@ class AppSettings(BaseModel):
             "PROXY_BYPASS": "proxy_bypass",
             "WORKER_ENABLED": "worker_enabled",
             "WORKER_FALLBACK": "worker_fallback",
+            "KEYRING_ENABLED": "keyring_enabled",
         }
         result: dict = {}
         for env_name, field in env_map.items():
