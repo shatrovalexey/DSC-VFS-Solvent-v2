@@ -118,6 +118,12 @@ class AppSettings(BaseModel):
     # (nginx/SDK/перехват сокетов), не затрагивая основной процесс (БД/HTTP/SMTP).
     # Выключено = все операции выполняются в основном процессе (фолбэк).
     worker_enabled: bool = False
+    # Поведение при недоступности/ошибке worker (если worker_enabled):
+    # "auto"  — операции автоматически выполняются inline в основном процессе
+    #           (worker — опциональная оптимизация, пользователь не страдает);
+    # "strict"— если worker включён, но не отвечает/падает — операция завершается
+    #           явной ошибкой, инiline-фолбэк не используется.
+    worker_fallback: str = "auto"
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # Имена/IP, добавляемые в Subject Alternative Name сертификата (SAN).
@@ -270,6 +276,7 @@ class AppSettings(BaseModel):
             "PROXY_CONNECT_TTL": "proxy_connect_ttl",
             "PROXY_BYPASS": "proxy_bypass",
             "WORKER_ENABLED": "worker_enabled",
+            "WORKER_FALLBACK": "worker_fallback",
         }
         result: dict = {}
         for env_name, field in env_map.items():

@@ -455,7 +455,7 @@ def bootstrap(settings: AppSettings) -> None:
     # Выполняет store/fetch/purge части в отдельном процессе — внутри безопасно
     # применять прокси, не затрагивая основной процесс (БД/HTTP/SMTP).
     if settings.worker_enabled:
-        worker = ChunkWorkerClient(settings)
+        worker = ChunkWorkerClient(settings, fallback_mode=settings.worker_fallback)
         app_state.chunk_worker = worker
         worker.start()
 

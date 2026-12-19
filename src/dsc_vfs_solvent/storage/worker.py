@@ -8,21 +8,23 @@
 
 Разделение ответственности:
 * ВТОРИЧНЫЙ процесс (`ChunkWorker`) — «руки/транспорт»: читает Account из
-  своей БД, расшифровывает пароль аккаунта `user_key` (кэш на пользователя),
-  строит драйвер, кладёт/берёт байты части. Учёт (FileItem/FileNode) и
-  долговременный контекст — НЕ в worker.
-* ОСНОВНОЙ процесс (`ChunkWorkerClient`) — управляет: отправляет команды по
-  IPC (multiprocessing.Pipe), ждёт результат; при недоступности или ошибке
-  worker — фолбэк на inline-выполнение через переданный StorageManager
-  (традиционный путь, DSC-VFS работает без worker).
+  своей БД, строит драйвер с переданным (уже расшифрованным) паролем аккаунта,
+  кладёт/берёт байты части. Учёт (FileItem/FileNode), долговременный контекст
+  и мастер-ключ `user_key` — НЕ в worker.
+* ОСНОВНОЙ процесс (`ChunkWorkerClient`) — управляет: расшифровывает пароль
+  аккаунта ключом пользователя, отправляет команды по IPC
+  (multiprocessing.Pipe), ждёт результат; при недоступности или ошибке worker —
+  фолбэк на inline-выполнение через переданный StorageManager (традиционный
+  путь, DSC-VFS работает без worker).
 
 На команду worker отвечает одним объектом-результатом; исключения worker
 сериализует как `{"error": "..."}`, чтобы основной процесс мог их корректно
 пробросить.
 
-Безопасность: `user_key` передаётся по IPC один раз при `init_user` и кэшируется
-в worker (не в каждой команде); по Pipe `recv`/`send` передаются только локальные
-процессы (на одной машине).
+Безопасность: `user_key` НЕ передаётся в worker вообще — основной процесс
+расшифровывает пароль аккаунта и передаёт только его (вместе с командой). Так
+мастер-ключ пользователя не покидает основной процесс. По Pipe `recv`/`send`
+передаются только локальные процессы (на одной машине).
 """
 
 from __future__ import annotations
@@ -40,7 +42,6 @@ from dsc_vfs_solvent.storage.factory import build_driver
 log = get_logger(__name__)
 
 # Команды, которые понимает worker.
-OP_INIT_USER = "init_user"
 OP_STORE_CHUNK = "store_chunk"
 OP_FETCH_CHUNK = "fetch_chunk"
 OP_PURGE_CHUNK = "purge_chunk"
@@ -59,8 +60,6 @@ class ChunkWorker:
         self.settings = settings
         self.conn = conn
         self.db = Database(settings.database_url())
-        # user_id -> user_key (кэш на пользователя, один раз по IPC).
-        self._user_keys: dict[int, str] = {}
         self._running = True
 
     def run(self) -> None:
@@ -93,9 +92,6 @@ class ChunkWorker:
         log.info("Worker-процесс остановлен")
 
     def _dispatch(self, op: str, msg: dict) -> dict:
-        if op == OP_INIT_USER:
-            self._user_keys[int(msg["user_id"])] = str(msg["user_key"])
-            return {"ok": True}
         user_id = int(msg["user_id"])
         if op == OP_STORE_CHUNK:
             return self._store_chunk(user_id, msg)
@@ -106,12 +102,6 @@ class ChunkWorker:
         raise StorageError(f"неизвестная команда: {op}")
 
     # -- утилиты ---------------------------------------------------------
-
-    def _user_key(self, user_id: int) -> str:
-        key = self._user_keys.get(user_id)
-        if not key:
-            raise StorageError("ключ пользователя не передан (init_user)")
-        return key
 
     def _driver(self, account, password: str):
         sr = self.settings.storage_retries or {}
@@ -125,13 +115,6 @@ class ChunkWorker:
             proxy_url=self.settings.proxy_nginx_url,
         )
 
-    def _account_password(self, account) -> str:
-        if not account.password_cipher:
-            return ""
-        return crypto.decrypt_account_password(
-            account.password_cipher, self._user_key(account.user_id)
-        )
-
     # -- команды ---------------------------------------------------------
 
     def _store_chunk(self, user_id: int, msg: dict) -> dict:
@@ -142,7 +125,7 @@ class ChunkWorker:
         chunk = _to_bytes(msg["chunk"])
         password = crypto.new_password()
         payload = crypto.encrypt_cfb(chunk, password)
-        driver = self._driver(account, self._account_password(account))
+        driver = self._driver(account, str(msg["password"]))
         try:
             remote_id = driver.prepare().store(payload)
         finally:
@@ -154,7 +137,7 @@ class ChunkWorker:
         account = self.db.account(int(msg["account_id"]), user_id)
         if account is None:
             raise StorageError(f"аккаунт не найден: {msg['account_id']}")
-        driver = self._driver(account, self._account_password(account))
+        driver = self._driver(account, str(msg["password"]))
         try:
             payload = driver.prepare().fetch(str(msg["remote_id"]))
         finally:
@@ -167,7 +150,7 @@ class ChunkWorker:
         account = self.db.account(int(msg["account_id"]), user_id)
         if account is None:
             raise StorageError(f"аккаунт не найден: {msg['account_id']}")
-        driver = self._driver(account, self._account_password(account))
+        driver = self._driver(account, str(msg["password"]))
         try:
             driver.prepare().purge(str(msg["remote_id"]))
         finally:
@@ -194,9 +177,12 @@ class ChunkWorkerClient:
         self,
         settings: AppSettings,
         fallback: Callable[[str, dict], dict] | None = None,
+        fallback_mode: str = "auto",
     ) -> None:
         self.settings = settings
         self.fallback = fallback
+        # "auto" — inline при недоступности worker; "strict" — явная ошибка.
+        self.fallback_mode = (fallback_mode or "auto").strip().lower() or "auto"
         self._process: mp.Process | None = None
         self._conn: mp.connection.Connection | None = None
 
@@ -237,7 +223,14 @@ class ChunkWorkerClient:
         self._process = None
 
     def dispatch(self, op: str, payload: dict) -> dict:
-        """Выполнить команду через worker; при недоступности — фолбэк."""
+        """Выполнить команду через worker; при недоступности — фолбэк/ошибка.
+
+        Если worker выключен (worker_enabled=False) — всегда фолбэк на inline
+        (worker вообще не должен требоваться). Если worker включён, но не отвечает
+        или падает:
+          * fallback_mode="auto"  → inline-фолбэк (worker — опциональная оптимизация);
+          * fallback_mode="strict"→ бросается StorageError (inline не используется).
+        """
         if self.enabled and self._conn is not None:
             try:
                 self._conn.send({"op": op, **payload})
@@ -245,20 +238,19 @@ class ChunkWorkerClient:
                 if isinstance(result, dict) and "error" in result:
                     raise StorageError(result["error"])
                 return result or {"ok": True}
-            except (OSError, EOFError) as exc:
-                log.warning("Worker недоступен, фолбэк на inline: %s", exc)
             except StorageError:
                 raise
+            except (OSError, EOFError) as exc:
+                log.warning("Worker недоступен, %s: %s", self.fallback_mode, exc)
+                if self.fallback_mode == "strict":
+                    raise StorageError("worker-процесс недоступен") from exc
             except Exception as exc:
-                log.warning("Ошибка IPC worker (%s), фолбэк на inline", exc)
-                raise StorageError(f"worker: {exc}") from exc
+                log.warning("Ошибка IPC worker (%s), %s", exc, self.fallback_mode)
+                if self.fallback_mode == "strict":
+                    raise StorageError(f"worker: {exc}") from exc
         if self.fallback is not None:
             return self.fallback(op, payload)
-        raise StorageError("worker выключен и нет inline-фолбэка")
-
-    def init_user(self, user_id: int, user_key: str) -> None:
-        """Передать ключ пользователя в worker (один раз на пользователя)."""
-        self.dispatch(OP_INIT_USER, {"user_id": user_id, "user_key": user_key})
+        raise StorageError("worker выключен/недоступен и нет inline-фолбэка")
 
 
 def _worker_main(settings: AppSettings, conn: mp.connection.Connection) -> None:
@@ -269,7 +261,6 @@ def _worker_main(settings: AppSettings, conn: mp.connection.Connection) -> None:
 
 __all__ = [
     "OP_FETCH_CHUNK",
-    "OP_INIT_USER",
     "OP_PURGE_CHUNK",
     "OP_SHUTDOWN",
     "OP_STORE_CHUNK",
