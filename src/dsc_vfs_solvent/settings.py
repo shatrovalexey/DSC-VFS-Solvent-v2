@@ -86,6 +86,20 @@ class AppSettings(BaseModel):
     # записи (POST/PATCH /api/accounts). Рекомендуется: отсекает неверные
     # данные до создания записи.
     verify_account_on_save: bool = Field(default=True)
+    # HTTP(S)-адрес сервиса «Ворота» (proxy gateway), который подбирает
+    # прокси для доступа к недоступным напрямую хостам хранилищ. Пусто —
+    # интеграция с прокси выключена (всё работает как раньше). См. модуль
+    # `storage/proxy_transport.py`.
+    proxy_gateway_url: str = ""
+    # Число прокси, запрашиваемых у «Ворот» на один целевой хост:порт.
+    proxy_pool_size: int = Field(default=5, ge=1, le=100)
+    # Максимальное число одновременно открытых соединений через прокси по всем
+    # пользователям. Жёсткий потолок, чтобы тысячи пользователей не открыли
+    # неограниченное число туннелей к прокси и не исчерпали дескрипторы.
+    proxy_max_connections: int = Field(default=200, ge=1, le=100_000)
+    # Срок жизни кэшированного прокси-соединения (секунды). Короткий TTL, т.к.
+    # прокси протухают быстрее прямых хостов; короткий TTL не копит туннели.
+    proxy_connect_ttl: int = Field(default=60, ge=1, le=3600)
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # Имена/IP, добавляемые в Subject Alternative Name сертификата (SAN).
@@ -230,6 +244,10 @@ class AppSettings(BaseModel):
             "TOKEN_TTL_SECONDS": "token_ttl_seconds",
             "CODE_TTL_SECONDS": "code_ttl_seconds",
             "VERIFY_ACCOUNT_ON_SAVE": "verify_account_on_save",
+            "PROXY_GATEWAY_URL": "proxy_gateway_url",
+            "PROXY_POOL_SIZE": "proxy_pool_size",
+            "PROXY_MAX_CONNECTIONS": "proxy_max_connections",
+            "PROXY_CONNECT_TTL": "proxy_connect_ttl",
         }
         result: dict = {}
         for env_name, field in env_map.items():

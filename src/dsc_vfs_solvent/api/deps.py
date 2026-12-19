@@ -22,6 +22,7 @@ from dsc_vfs_solvent.settings import AppSettings
 from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
 from dsc_vfs_solvent.storage.factory import build_driver
 from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
+from dsc_vfs_solvent.storage.proxy_transport import ProxyTransport
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -247,6 +248,8 @@ class _AppState:
         self.db: Database | None = None
         # Кэш драйверов хранилищ, раздельный по пользователю (по хэшу user_key).
         self.driver_caches: dict[str, DriverCache] = {}
+        # Прокси-транспорт («Ворота») — ОБЩИЙ для всех пользователей.
+        self.proxy_transport: ProxyTransport | None = None
         # Ограниченный пул потоков для фоновых задач загрузки файлов.
         # Ограничивает число параллельных воркеров (см. upload_workers),
         # чтобы не исчерпать пул соединений к БД и хранилищам.
@@ -341,6 +344,24 @@ def try_acquire_op_slot(user_id: int, limit: int) -> bool:
         return True
 
 
+def get_proxy_transport(settings: SettingsDep) -> ProxyTransport:
+    """Вернуть общий прокси-транспорт (создаёт при первом обращении).
+
+    Один экземпляр на всё приложение (см. _AppState.proxy_transport): пул
+    прокси-соединений общий для всех пользователей, чтобы не плодить туннели
+    к одному и тому же прокси под каждым пользователем (тысячи пользователей
+    иначе открыли бы тысячи дублирующих соединений).
+    """
+    if app_state.proxy_transport is None:
+        app_state.proxy_transport = ProxyTransport(
+            gateway_url=settings.proxy_gateway_url,
+            pool_size=settings.proxy_pool_size,
+            max_connections=settings.proxy_max_connections,
+            ttl=settings.proxy_connect_ttl,
+        )
+    return app_state.proxy_transport
+
+
 def release_op_slot(user_id: int) -> None:
     """Освободить слот активной операции пользователя."""
     with app_state.ops_lock:
@@ -394,6 +415,14 @@ def bootstrap(settings: AppSettings) -> None:
     )
     app_state.auth_limiter = ratelimit.RateLimiter(
         limit=settings.rate_limit_max, window=settings.rate_limit_window
+    )
+    # Общий прокси-транспорт создаётся сразу при старте (легковесно; сокеты
+    # не открываются до первого обращения — lazy). Пустой gateway_url → выключено.
+    app_state.proxy_transport = ProxyTransport(
+        gateway_url=settings.proxy_gateway_url,
+        pool_size=settings.proxy_pool_size,
+        max_connections=settings.proxy_max_connections,
+        ttl=settings.proxy_connect_ttl,
     )
 
 

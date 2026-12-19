@@ -32,6 +32,12 @@ dev = [
     "pytest>=8.0",
     "httpx>=0.27",
 ]
+# Прокси-интеграция: пакет proxy_sdk (SDK к сервису «Ворота»). Опционально —
+# если сервис не используется, приложение работает без него.
+proxy = [
+    "proxy-sdk",
+    "requests>=2.31",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
