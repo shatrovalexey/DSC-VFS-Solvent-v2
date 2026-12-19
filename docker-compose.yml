@@ -39,11 +39,22 @@ services:
       # генерируются при первом старте) и data/tls (HTTPS- и mTLS-сертификаты,
       # нужны nginx). Монтируем /app, чтобы сохранялось и то, и другое.
       - appdata:/app
+    healthcheck:
+      # /health (liveness) работает по HTTPS с самоподписанным сертификатом —
+      # отключаем проверку SSL в urllib.
+      test:
+        - CMD-SHELL
+        - python -c "import ssl,urllib.request;urllib.request.urlopen('https://127.0.0.1:8000/health',context=ssl._create_unverified_context(),timeout=5)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
   nginx:
     image: nginx:alpine
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     ports:
       # Внешний вход: только через nginx (HTTPS, порт 443).
       - "${NGINX_HTTPS_PORT:-443}:443"
@@ -51,6 +62,12 @@ services:
       - ./docker/nginx-mtls.conf:/etc/nginx/conf.d/default.conf:ro
       # Делим с приложением каталог с сертификатами (CA, cert/key nginx).
       - appdata:/app/data:ro
+    healthcheck:
+      # Отдельный HTTP-порт /healthz (не публикуется наружу) для busybox wget.
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
 volumes:

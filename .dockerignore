@@ -26,6 +26,7 @@ src/dsc_vfs_solvent/web/dist/
 data/
 *.db
 *.db-journal
+backups/
 
 # Docker
 .dockerignore

@@ -128,7 +128,13 @@ docker compose up -d --build
 - **[REST API](docs/guide/08-rest-api.md)** с автоматической документацией (Swagger / OpenAPI).
 - Фоновые задачи с потоковым прогрессом (SSE).
 - Пакетные операции над файлами.
-- Health-проверки (liveness/readiness) для мониторинга.
+- Health-проверки (liveness/readiness) для мониторинга; для Docker выстроены
+  healthcheck'и (`db`, `app`, `nginx`) и корректный порядок старта.
+- **Авто-миграции** схемы БД при старте в Docker (`alembic upgrade head`).
+- **Резервное копирование**: [`docker/backup.sh`](docker/backup.sh) — дамп
+  PostgreSQL + архив данных приложения (для cron/systemd-timer).
+- **CI/CD**: GitHub Actions — `pytest`, `ruff`, typecheck и сборка веб-интерфейса,
+  сканирование безопасности (trivy) и Dependabot для зависимостей.
 
 ---
 

@@ -10,14 +10,9 @@
 from __future__ import annotations
 
 import base64
-import datetime as dt
-import io
 
-import pytest
 
-from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.mtls import MTLSStore, fingerprint_of_pem
-from dsc_vfs_solvent.tls import load_certificate_pem
 
 
 def _basic(email: str, password: str = "secret-pass-123") -> str:

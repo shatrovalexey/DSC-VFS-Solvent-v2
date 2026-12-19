@@ -6,12 +6,10 @@
 
 from __future__ import annotations
 
-import uuid
 
 import pytest
 
 from dsc_vfs_solvent.api import deps
-from dsc_vfs_solvent import models
 
 
 @pytest.fixture()

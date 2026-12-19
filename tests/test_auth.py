@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import pytest
 
 from dsc_vfs_solvent.api.main import app
 

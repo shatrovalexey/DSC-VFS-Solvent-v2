@@ -281,7 +281,8 @@ class WebDAVDispatch:
         dir_path = "/".join(segments[:-1])
         if self.manager is None:
             return Response(status_code=500, content=b"user key required")
-        folder_id = self.db.ensure_folder_by_path(self.user_id, dir_path) if dir_path else None
+        if dir_path:
+            self.db.ensure_folder_by_path(self.user_id, dir_path)
         folder_str = dir_path
         import io
 
@@ -405,9 +406,8 @@ class WebDAVDispatch:
             content = b"".join(self.manager.fetch_parts_stream(file_id, self.user_id))
             dir_path = "/".join(dest_path.split("/")[:-1])
             name = dest_path.split("/")[-1] or src.name
-            folder_id_dest = (
-                self.db.ensure_folder_by_path(self.user_id, dir_path) if dir_path else None
-            )
+            if dir_path:
+                self.db.ensure_folder_by_path(self.user_id, dir_path)
             new_id = self.manager.store_stream(
                 io.BytesIO(content),
                 name=name,

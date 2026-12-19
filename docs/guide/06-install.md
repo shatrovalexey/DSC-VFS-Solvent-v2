@@ -51,6 +51,16 @@ docker compose logs -f nginx      # nginx
 
 После запуска откройте <https://127.0.0.1:443> (наружу смотрит nginx).
 
+При старте контейнера `app` автоматически выполняются миграции схемы БД
+(`alembic upgrade head`) — отдельно запускать их не нужно. Для всех сервисов
+(`db`, `app`, `nginx`) настроены healthcheck'и, поэтому контейнеры стартуют
+в правильном порядке (`depends_on: condition: service_healthy`).
+
+Резервное копирование — скриптом [`docker/backup.sh`](../../docker/backup.sh):
+снимает дамп PostgreSQL и архив данных приложения (`appdata`). Запуск:
+`./docker/backup.sh` (каталог `backups/`, переменные `BACKUP_DIR`, `BACKUP_KEEP`).
+Для регулярного запуска подключите его к cron/systemd-timer.
+
 ## Конфигурация Docker через переменные окружения
 
 Можно указать в `.env` рядом с `docker-compose.yml`:

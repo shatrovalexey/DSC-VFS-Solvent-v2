@@ -2,6 +2,19 @@
 
 *← [Содержание](index.md)*
 
+## v2.24
+* **Надёжность и CI**:
+  * Docker: healthcheck'и для всех сервисов (`db`, `app`, `nginx`) и
+    `depends_on: condition: service_healthy` — корректный порядок старта;
+  * авто-миграции схемы БД при старте в Docker: `entrypoint.sh` вызывает
+    `alembic upgrade head` (в образ добавлены `alembic.ini` и `migrations/`);
+  * резервное копирование: скрипт [`docker/backup.sh`](../../docker/backup.sh)
+    (дамп PostgreSQL + архив volume `appdata`) для cron/systemd-timer;
+  * CI (GitHub Actions): `pytest` + `ruff` (src, F,E без E501) + typecheck +
+    сборка веб-интерфейса + trivy-сканирование; добавлен Dependabot
+    (`pip`, `npm`, `docker`, `github-actions`);
+  * чистка неиспользуемых переменных в WebDAV-маршрутах (ruff F).
+
 ## v2.23
 * **Обязательная двухфакторная аутентификация (2FA) через e-mail для всех пользователей**:
   * вход в веб-интерфейс становится двухшаговым: `/auth/login` проверяет

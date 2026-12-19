@@ -30,6 +30,9 @@ COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 COPY --from=web-build /web/src/dsc_vfs_solvent/web/dist ./src/dsc_vfs_solvent/web/dist
 
+# Alembic-миграции (нужны для alembic upgrade head при старте).
+COPY alembic.ini migrations ./
+
 RUN pip install --no-cache-dir .
 
 COPY run.py ./

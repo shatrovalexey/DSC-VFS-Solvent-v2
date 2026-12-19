@@ -28,5 +28,8 @@ if [ ! -f /app/config/settings.json ]; then
 EOF
 fi
 
+echo "Применяю миграции схемы БД (alembic upgrade head)..."
+alembic upgrade head
+
 echo "Запуск dsc-vfs-solvent..."
 exec python run.py
