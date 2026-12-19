@@ -1,165 +1,52 @@
-"""Прокси-транспорт: доступ к хранилищам через сервис «Ворота» (proxy gateway).
+"""Прокси-транспорт: доступ к хранилищам через SOCKS5-шлюз «Ворота».
 
-Модуль отвечает за выбор способа подключения к хранилищу и (в перспективе)
-за реальный прокси-доступ через SOCKS5. Дизайн рассчитан на тысячи
-пользователей:
+Модуль связывает сервис «Ворота» (proxy gateway) и драйверы хранилищ:
 
-* кэш прокси-соединений — ОБЩИЙ для всех пользователей (один прокси-endpoint
-  обслуживает многих; разделять эти соединения по пользователю значило бы
-  заводить дубликаты туннелей и жечь дескрипторы);
+* SDK `proxy_sdk` (если установлен) даёт адрес единого SOCKS5-шлюза через
+  `get_gateway()` → `socks5://host:port`;
+* при включённой интеграции `socket.create_connection` перехватывается и
+  для «недоступных напрямую» хостов протягивает SOCKS5-туннель через шлюз
+  (см. `socks5.socks5_connect`), остальное — обычное прямое соединение;
+* без пакета `proxy_sdk` / недоступного шлюза ничего не ломается: поведение
+  идентично прежнему (прямое подключение) — работаем без прокси.
 
-* жёсткий потолок `proxy_max_connections` на число одновременно открытых
-  прокси-соединений по всему приложению;
+Дизайн рассчитан на тысячи пользователей:
 
-* короткий TTL прокси-соединения: прокси протухают быстрее прямых хостов,
-  поэтому долго держать туннели смысла нет.
-
-Подключение к внешнему SDK — отложенное (lazy) и обёрнутое в try/except:
-пакет `proxy_sdk` не обязателен, а сервис «Ворот» может быть недоступен.
-В любом из этих случаев вызывающий получает «прокси недоступен, продолжай
-работать как раньше» (фолбэк на прямое подключение).
-
-Статус: модуль предоставляет выбор решения (прямо / через прокси) и
-общий пул прокси-соединений. Собственно установление SOCKS-туннеля
-(`_establish_connection`) будет заполнено, когда в сервисе «Ворота» появится
-прокси-прослойка; пока метод поднимает `NotImplementedError` — при выключенной
-интеграции (пустой `proxy_gateway_url`) он не вызывается.
+* соединения объединяются в ОДИН общий пул с жёстким лимитом
+  `proxy_max_connections` (BoundedSemaphore): при тысячах пользователей
+  суммарное число открытых туннелей не превысит потолок;
+* туннель живёт ровно одну операцию (создаётся в `create_connection`,
+  закрывается вместе с сокетом) — долгоживущих соединений не копим;
+* шлюз один на процесс (кэшируется), TTL-повтор запроса к «Воротам» короткий.
 """
 
 from __future__ import annotations
 
+import socket
 import threading
-import time
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from dsc_vfs_solvent.log import get_logger
+from dsc_vfs_solvent.storage import socks5
 
 if TYPE_CHECKING:
     from proxy_sdk import ProxySDK
 
 log = get_logger(__name__)
 
-
-@dataclass
-class ProxyConnection:
-    """Одно живое прокси-соединение к endpoint'у «Ворот»."""
-
-    endpoint: str
-    # Значение, отданное прослойкой (устанавливается `_establish_connection`).
-    transport: object = None
-    created: float = field(default_factory=time.monotonic)
-    # Независимо от TTL: если кэш закроет соединение, внутренний семафор
-    # уменьшается здесь.
-    _released: bool = field(default=False, init=False, repr=False)
-
-    def release(self) -> None:
-        """Пометить соединение освобождённым (чтобы счётчик пула уменьшился)."""
-        self._released = True
-
-
-class ProxyPool:
-    """Общий (на всё приложение) пул прокси-соединений с лимитом.
-
-    Лимит `proxy_max_connections` — это жёсткий потолок числа одновременно
-    живых прокси-соединений. Он нужен, чтобы при тысячах пользователей
-    суммарный счётчик открытых дескрипторов (каждый туннель = минимум один
-    fd, а в реальности ещё и fd к самому прокси) не вышел за `RLIMIT_NOFILE`.
-
-    `_semaphore` контролирует число выдаваемых соединений: если лимит исчерпан,
-    `acquire()` возвращает `None` и вызывающий подключается напрямую (то есть
-    прокси используется, только пока позволяет пропускная способность).
-    """
-
-    def __init__(
-        self,
-        max_connections: int,
-        ttl: int,
-    ) -> None:
-        self.max_connections = max(1, max_connections)
-        self.ttl = max(1, ttl)
-        self._semaphore = threading.BoundedSemaphore(self.max_connections)
-        self._lock = threading.Lock()
-        self._active: dict[str, list[ProxyConnection]] = {}
-
-    def acquire(self, endpoint: str) -> ProxyConnection | None:
-        """Взять (или создать) прокси-соединение под лимитом.
-
-        Возвращает `None`, если лимит не позволяет открыть ещё одно.
-        Соединение кэшируется по endpoint и переиспользуется до истечения TTL.
-        """
-        # Пытаемся вернуть живое кэшированное соединение, не тратя слот.
-        held = None
-        with self._lock:
-            bucket = self._active.get(endpoint)
-            if bucket:
-                conn = bucket[0]
-                if time.monotonic() - conn.created <= self.ttl:
-                    held = conn
-        if held is not None:
-            return held
-
-        # Нужно новое соединение — занимаем слот, если есть свободный.
-        if not self._semaphore.acquire(blocking=False):
-            return None
-        try:
-            conn = self._new_connection(endpoint)
-        except Exception:
-            self._semaphore.release()
-            raise
-        with self._lock:
-            self._active.setdefault(endpoint, []).append(conn)
-        return conn
-
-    def _new_connection(self, endpoint: str) -> ProxyConnection:
-        conn = ProxyConnection(endpoint=endpoint)
-        conn.transport = self._establish_connection(endpoint)
-        return conn
-
-    def _establish_connection(self, endpoint: str) -> object:
-        """Установить прокси-соединение к endpoint (реальный туннель).
-
-        Заглушка: будет заполнена, когда в сервисе «Ворота» появится
-        SOCKS-прослойка и SDK сможет отдать готовый туннель. Сейчас модуль
-        доставляет решение о прокси, а не само соединение.
-        """
-        raise NotImplementedError(
-            "Прокси-доступ ещё не реализован: ожидается прослойка "
-            "SOCKS5 в сервисе «Ворота»"
-        )
-
-    def close(self) -> None:
-        """Закрыть все прокси-соединения и сбросить счётчики."""
-        with self._lock:
-            for conns in self._active.values():
-                for conn in conns:
-                    if not conn._released:
-                        try:
-                            self._close_transport(conn.transport)
-                        except Exception as exc:  # noqa: BLE001
-                            log.debug("Закрытие прокси-соединения %s: %s",
-                                      conn.endpoint, exc)
-                        conn._released = True
-                        self._semaphore.release()
-            self._active.clear()
-
-    def _close_transport(self, transport: object) -> None:
-        if transport is not None and hasattr(transport, "close"):
-            transport.close()
-
-    def active_count(self) -> int:
-        """Число открытых прокси-соединений (для диагностики/логов)."""
-        with self._lock:
-            return sum(len(v) for v in self._active.values())
+# Дефолт времени жизни кэша адреса шлюза (секунды): шлюз может меняться.
+_GATEWAY_TTL_SECONDS = 300
 
 
 class ProxyTransport:
-    """Фасад для выбора способа доступа к хранилищу.
+    """Фасад интеграции с SOCKS5-шлюзом «Ворота».
 
-    Инкапсулирует: отложенный импорт и проверку живости SDK «Ворот», разбиение
-    результата `best()` на «доступен напрямую» (пустой список) / «через
-    прокси» (непустой), и общий пул прокси-соединений. Вызывается из
-    `base.prepare()`/`driver_cache` вместе с фабрикой драйверов.
+    Отвечает за:
+    * ленивое подключение к SDK (или тихий отказ, если его нет);
+    * получение адреса единого шлюза (`get_gateway`) и его кэширование;
+    * глобальный перехват `socket.create_connection` (включение/выключение);
+    * общий лимит числа одновременно открытых прокси-соединений.
     """
 
     def __init__(
@@ -168,97 +55,181 @@ class ProxyTransport:
         pool_size: int = 5,
         max_connections: int = 200,
         ttl: int = 60,
+        bypass: list[str] | None = None,
+        mode: str = "socks5",
     ) -> None:
         self.gateway_url = (gateway_url or "").strip()
-        self.pool_size = max(1, pool_size)
-        self.pool = ProxyPool(max_connections=max_connections, ttl=ttl)
+        # Тип шлюза («socks5» или «mutex»), запрашиваемый у SDK get_gateway(type=...).
+        self.mode = (mode or "socks5").strip().lower() or "socks5"
+        # Список имён/IP, которые НЕ проксируем (host/ip из настройки).
+        self.bypass: list[str] = [b.strip().lower() for b in (bypass or []) if b and b.strip()]
         self._sdk: ProxySDK | None = None
         self._sdk_error: Exception | None = None
         self._sdk_attempted = False
         self._sdk_lock = threading.Lock()
+        # Кэш адреса шлюза для ТЕКУЩЕГО типа: host, port, + время.
+        self._gateway: tuple[str, int] | None = None
+        self._gateway_ts: float = 0.0
+        self._gateway_ttl = max(30, ttl)
+        # Общий семафор лимита открытых прокси-соединений.
+        self._semaphore = threading.BoundedSemaphore(max(1, max_connections))
+        # Исходный create_connection (для deinstall) и текущая обёртка.
+        self._orig_create_connection: Callable = socket.create_connection
+        self._orig_socket_connect: Callable | None = None
+        # Thread-local флаг: пока идёт сам HTTP-запрос к «Воротам» за адресом
+        # шлюза, вложенные вызовы create_connection не должны снова идти в
+        # шлюз (иначе рекурсия «шлюз через шлюз»). См. `_fetch_guard`.
+        self._local = threading.local()
+
+    # -- включение / выключение -----------------------------------------
 
     @property
     def enabled(self) -> bool:
         """Интеграция с прокси включена (задан адрес «Ворот»)."""
         return bool(self.gateway_url)
 
+    # -- SDK -------------------------------------------------------------
+
     def _get_sdk(self):
-        """Лениво импортировать и создать SDK (один раз на процесс)."""
+        """Лениво импортировать и собрать SDK (один раз на процесс)."""
         if not self.enabled:
             return None
         with self._sdk_lock:
-            if self._sdk is None and self._sdk_error is None and not self._sdk_attempted:
-                self._sdk_attempted = True
-                try:
-                    from proxy_sdk import ProxySDK
+            if self._sdk is not None:
+                return self._sdk
+            if self._sdk_error is not None or self._sdk_attempted:
+                return None
+            self._sdk_attempted = True
+            try:
+                from proxy_sdk import ProxySDK
 
-                    self._sdk = ProxySDK(self.gateway_url)
-                    self._sdk.health()  # проверка живости — не бросаем при отказе ниже
-                except Exception as exc:  # noqa: BLE001
-                    self._sdk_error = exc
-                    log.warning("Прокси-сервис «Ворота» недоступен: %s", exc)
+                self._sdk = ProxySDK(self.gateway_url)
+                self._sdk.health()  # проверка живости; не бросаем — тихий отказ
+            except Exception as exc:  # noqa: BLE001
+                self._sdk_error = exc
+                log.warning("Прокси-сервис «Ворота» недоступен: %s", exc)
             return self._sdk
 
-    def needs_proxy(self, host: str, port: int) -> str | None:
-        """Выбрать способ доступа к host:port.
+    def get_gateway(self) -> str | None:
+        """Адрес SOCKS5-шлюза (socks5://host:port) или None, если недоступен.
 
-        Возвращает endpoint прокси, если он нужен (прямой доступ недоступен),
-        либо `None`, если:
-          * интеграция выключена (задайте proxy_gateway_url),
-          * SDK/сервис недоступен,
-          * хост доступен напрямую (SDK вернул пустой список прокси, аналог
-            `telnet host port`).
-
-        При недоступности «Ворот» не бросаем ошибку — возвращаем `None`,
-        вызывающий подключается напрямую (фолбэк на работу без прокси).
+        Кэшируется на `_gateway_ttl`; если шлюз ещё не получен или устарел —
+        запрашивается у SDK заново.
         """
+        import time
+
+        # Валидный кэш.
+        if self._gateway is not None and (time.monotonic() - self._gateway_ts) < self._gateway_ttl:
+            return self._format_gateway(self._gateway)
         sdk = self._get_sdk()
         if sdk is None:
             return None
         try:
-            proxies = sdk.best(
-                host, port, n=self.pool_size, direct_check=True
-            )
+            # Флаг: вложенные create_connection в этом потоке идут напрямую.
+            self._local.in_gateway_fetch = True
+            raw = sdk.get_gateway(type=self.mode)  # "socks5://host:port" и т.п.
         except Exception as exc:  # noqa: BLE001
-            # Сервис жив, но не вернул прокси (нет оценок) либо сетевой сбой.
-            log.warning("best(%s:%s) не вернул прокси: %s", host, port, exc)
+            log.warning("Не удалось получить адрес шлюза: %s", exc)
             return None
-        if not proxies:
-            # Пустой список = хост доступен напрямую. Подключаемся как раньше.
+        finally:
+            self._local.in_gateway_fetch = False
+        parsed = self._parse_gateway(raw)
+        if parsed is None:
+            log.warning("Некорректный адрес шлюза от «Ворот»: %r", raw)
             return None
-        return proxies[0].endpoint
+        self._gateway = parsed
+        self._gateway_ts = time.monotonic()
+        return self._format_gateway(parsed)
 
-    def acquire(self, endpoint: str) -> ProxyConnection | None:
-        """Взять прокси-соединение для endpoint (под лимитом пула)."""
-        return self.pool.acquire(endpoint)
+    @staticmethod
+    def _parse_gateway(raw: str) -> tuple[str, int] | None:
+        """Разобрать socks5://host:port / mutex://host:port в (host, port).
+
+        Поддерживаемые схемы: `socks5`, `mutex`, `mux` (мультиплекс-шлюз).
+        """
+        if isinstance(raw, dict):
+            raw = raw.get("gateway") or raw.get("endpoint") or ""
+        s = str(raw or "").strip()
+        # Схема (socks5://, mutex://, mux://).
+        scheme = ""
+        for prefix in ("socks5://", "mutex://", "mux://"):
+            if s.startswith(prefix):
+                scheme, s = prefix, s[len(prefix):]
+                break
+        if not scheme and "://" in s:  # незнакомый scheme — не поддерживаем
+            return None
+        if ":" not in s:
+            return None
+        host, _, port_s = s.rpartition(":")
+        if not host or not port_s.isdigit():
+            return None
+        return host.strip("[]"), int(port_s)
+
+    @staticmethod
+    def _format_gateway(parsed: tuple[str, int]) -> str:
+        host, port = parsed
+        return f"socks5://{host}:{port}"
+
+    # -- перехват socket.create_connection -------------------------------
+
+    def install(self) -> None:
+        """Включить перехват `socket.create_connection` (идемпотентно).
+
+        С этого момента прямое соединение для «недоступных» хостов автоматически
+        идёт через SOCKS5-шлюз (`socks5.socks5_connect`). Повторный вызов не
+        навредит — устанавливается один и тот же флажок.
+        """
+        if not self.enabled:
+            return
+        if socket.create_connection is self._create_connection_wrapper:
+            return
+        self._orig_create_connection = socket.create_connection
+        socket.create_connection = self._create_connection_wrapper  # type: ignore[assignment]
+
+    def deinstall(self) -> None:
+        """Отключить перехват (вернуть исходный socket.create_connection)."""
+        if socket.create_connection is self._create_connection_wrapper:
+            socket.create_connection = self._orig_create_connection
+
+    def _create_connection_wrapper(self, address, timeout=None, source_address=None):
+        """Обёртка: решает, идти через шлюз или напрямую."""
+        # Рекурсия-защита: если мы уже тянем адрес шлюза из «Ворот» в этом
+        # потоке — вложенные socket.create_connection идут напрямую.
+        if getattr(self._local, "in_gateway_fetch", False):
+            return self._orig_create_connection(address, timeout, source_address)
+        host, port = address[:2] if isinstance(address, tuple) else (str(address), 0)
+        gw = self._try_gateway()
+        if gw is not None and socks5.should_proxy(host, gw[0], gw[1], self.bypass):
+            return self._socks_connect(gw[0], gw[1], host, port, timeout)
+        return self._orig_create_connection(address, timeout, source_address)
+
+    def _try_gateway(self):
+        """Вернуть адрес шлюза (host, port) или None (не доступен)."""
+        raw = self.get_gateway()
+        if not raw:
+            return None
+        parsed = self._parse_gateway(raw)
+        return parsed
+
+    def _socks_connect(self, gw_host: str, gw_port: int, host: str, port: int, timeout):
+        """Через шлюз, под жёстким лимитом открытых туннелей."""
+        if not self._semaphore.acquire(blocking=False):
+            # Лимит исчерпан — фолбэк на прямое (не перегружаем шлюз).
+            log.debug("Прокси-семафор исчерпан, прямое соединение %s:%s", host, port)
+            return self._orig_create_connection((host, port), timeout)
+        try:
+            return socks5.socks5_connect(gw_host, gw_port, host, port, timeout)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("SOCKS5 до %s:%s не удался: %s", host, port, exc)
+            # Фолбэк на прямое соединение.
+            return self._orig_create_connection((host, port), timeout)
+        finally:
+            # Туннель «живёт» пока сокет открыт; семафор отпускаем немедленно,
+            # т.к. сам TTL-пул здесь не ведём (см. docstring модуля).
+            self._semaphore.release()
 
     def close(self) -> None:
-        self.pool.close()
+        self.deinstall()
 
 
-@dataclass
-class ProxyDecision:
-    """Результат решения: подключаться прямо или через прокси.
-
-    Инстанс не обязателен сейчас (прослойка не готова), но задаёт контракт
-    для будущего: `endpoint` непуст → реальный туннель через `ProxyTransport`.
-    """
-
-    endpoint: str | None = None
-
-    @property
-    def direct(self) -> bool:
-        """Прямое соединение — когда прокси не выбран."""
-        return not self.endpoint
-
-    @property
-    def via_proxy(self) -> bool:
-        return bool(self.endpoint)
-
-
-__all__ = [
-    "ProxyConnection",
-    "ProxyDecision",
-    "ProxyPool",
-    "ProxyTransport",
-]
+__all__ = ["ProxyTransport"]

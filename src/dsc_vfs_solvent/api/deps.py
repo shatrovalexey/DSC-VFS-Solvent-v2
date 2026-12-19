@@ -358,8 +358,17 @@ def get_proxy_transport(settings: SettingsDep) -> ProxyTransport:
             pool_size=settings.proxy_pool_size,
             max_connections=settings.proxy_max_connections,
             ttl=settings.proxy_connect_ttl,
+            bypass=_proxy_bypass(settings.proxy_bypass),
+            mode=settings.proxy_mode,
         )
     return app_state.proxy_transport
+
+
+def _proxy_bypass(value: str) -> list[str]:
+    """Разобрать строку исключений прокси (через запятую) в список."""
+    if not value:
+        return []
+    return [p.strip() for p in value.split(",") if p.strip()]
 
 
 def release_op_slot(user_id: int) -> None:
@@ -423,7 +432,11 @@ def bootstrap(settings: AppSettings) -> None:
         pool_size=settings.proxy_pool_size,
         max_connections=settings.proxy_max_connections,
         ttl=settings.proxy_connect_ttl,
+        bypass=_proxy_bypass(settings.proxy_bypass),
+        mode=settings.proxy_mode,
     )
+    # Если шлюз задан — включаем глобальный перехват socket.create_connection.
+    app_state.proxy_transport.install()
 
 
 def _clear_stuck_uploads(settings: AppSettings) -> None:

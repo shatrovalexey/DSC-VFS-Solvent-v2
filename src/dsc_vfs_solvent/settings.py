@@ -91,6 +91,10 @@ class AppSettings(BaseModel):
     # интеграция с прокси выключена (всё работает как раньше). См. модуль
     # `storage/proxy_transport.py`.
     proxy_gateway_url: str = ""
+    # Тип шлюза, запрашиваемый у «Ворот» через SDK get_gateway(type=...):
+    # "socks5" — единый SOCKS5-шлюз (по умолчанию), "mutex" — мультиплекс-шлюз
+    # (HTTP/HTTPS-хранилища). Пустой gateway_url → интеграция выключена.
+    proxy_mode: str = "socks5"
     # Число прокси, запрашиваемых у «Ворот» на один целевой хост:порт.
     proxy_pool_size: int = Field(default=5, ge=1, le=100)
     # Максимальное число одновременно открытых соединений через прокси по всем
@@ -100,6 +104,10 @@ class AppSettings(BaseModel):
     # Срок жизни кэшированного прокси-соединения (секунды). Короткий TTL, т.к.
     # прокси протухают быстрее прямых хостов; короткий TTL не копит туннели.
     proxy_connect_ttl: int = Field(default=60, ge=1, le=3600)
+    # Имена/IP, которые НЕ проксировать через шлюз (например, адрес БД или
+    # внутренние сервисы). Через запятую. Помимо них всегда не проксируются
+    # приватные/loopback-адреса и сам адрес шлюза.
+    proxy_bypass: str = ""
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # Имена/IP, добавляемые в Subject Alternative Name сертификата (SAN).
@@ -245,9 +253,11 @@ class AppSettings(BaseModel):
             "CODE_TTL_SECONDS": "code_ttl_seconds",
             "VERIFY_ACCOUNT_ON_SAVE": "verify_account_on_save",
             "PROXY_GATEWAY_URL": "proxy_gateway_url",
+            "PROXY_MODE": "proxy_mode",
             "PROXY_POOL_SIZE": "proxy_pool_size",
             "PROXY_MAX_CONNECTIONS": "proxy_max_connections",
             "PROXY_CONNECT_TTL": "proxy_connect_ttl",
+            "PROXY_BYPASS": "proxy_bypass",
         }
         result: dict = {}
         for env_name, field in env_map.items():
