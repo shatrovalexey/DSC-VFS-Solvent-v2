@@ -63,7 +63,7 @@ class FTPDriver(StorageDriver):
             except ftplib.error_perm:
                 pass
             self.connection.cwd(target)
-        except (ftplib.all_errors, OSError) as exc:
+        except ftplib.all_errors as exc:
             raise StorageError(f"FTP: не удалось подключиться: {exc}") from exc
 
     def _is_connected(self) -> bool:
@@ -71,13 +71,13 @@ class FTPDriver(StorageDriver):
         try:
             self.connection.voidcmd("NOOP")
             return True
-        except (ftplib.all_errors, OSError):
+        except ftplib.all_errors:
             return False
 
     def _set_op_timeout(self) -> None:
         try:
             self.connection.sock.settimeout(self.timeout_op or 60)
-        except (ftplib.all_errors, OSError, AttributeError):
+        except ftplib.all_errors:
             pass
 
     def _do_store(self, message: bytes) -> str:
@@ -98,7 +98,7 @@ class FTPDriver(StorageDriver):
             if not name:
                 raise StorageError("FTP: сервер не вернул имя файла по STOU")
             return name
-        except (ftplib.all_errors, OSError) as exc:
+        except ftplib.all_errors as exc:
             raise StorageError(f"FTP: ошибка сохранения: {exc}") from exc
 
     def _do_fetch(self, remote_id: str) -> bytes:
@@ -109,7 +109,7 @@ class FTPDriver(StorageDriver):
                 f"RETR {remote_id}", fh.write, blocksize=self.chunk_size
             )
             return fh.getvalue()
-        except (ftplib.all_errors, OSError) as exc:
+        except ftplib.all_errors as exc:
             raise StorageError(f"FTP: ошибка чтения: {exc}") from exc
 
     def _do_purge(self, remote_id: str) -> bool:
@@ -117,11 +117,11 @@ class FTPDriver(StorageDriver):
             self._set_op_timeout()
             self.connection.delete(remote_id)
             return True
-        except (ftplib.all_errors, OSError) as exc:
+        except ftplib.all_errors as exc:
             raise StorageError(f"FTP: ошибка удаления: {exc}") from exc
 
     def finish(self) -> None:
         try:
             self.connection.quit()
-        except (ftplib.all_errors, OSError):
+        except ftplib.all_errors:
             pass
