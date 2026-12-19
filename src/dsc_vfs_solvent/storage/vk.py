@@ -63,7 +63,7 @@ class VKDriver(StorageDriver):
         request = urllib.request.Request(url, data=data, method="POST")
         request.add_header("Content-Type", "application/x-www-form-urlencoded")
         try:
-            with urllib.request.urlopen(request, timeout=60) as resp:
+            with urllib.request.urlopen(request, timeout=(self.timeout_op or 60)) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise StorageError(f"VK: запрос {method}: {exc}") from exc
@@ -110,7 +110,7 @@ class VKDriver(StorageDriver):
         request = urllib.request.Request(upload_url, data=bytes(body), method="POST")
         request.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
         try:
-            with urllib.request.urlopen(request, timeout=120) as resp:
+            with urllib.request.urlopen(request, timeout=(self.timeout_op or 120)) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise StorageError(f"VK: загрузка файла: {exc}") from exc
@@ -142,7 +142,7 @@ class VKDriver(StorageDriver):
             raise StorageError(f"VK: не удалось получить ссылку на документ {remote_id}")
         request = urllib.request.Request(url, method="GET")
         try:
-            with urllib.request.urlopen(request, timeout=120) as r:
+            with urllib.request.urlopen(request, timeout=(self.timeout_op or 120)) as r:
                 return r.read()
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise StorageError(f"VK: чтение документа: {exc}") from exc

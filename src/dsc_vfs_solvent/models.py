@@ -222,6 +222,11 @@ class Account(Base):
     path: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
     # Флаг доступности: отключённые аккаунты не участвуют в хранении.
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Таймаут установления соединения, секунды (0 — взять дефолт по типу
+    # драйвера из AppSettings.storage_timeouts).
+    timeout_connect: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Таймаут одной операции (store/fetch/purge), секунды (0 — дефолт по типу).
+    timeout_op: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # Дата и время создания записи аккаунта.
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

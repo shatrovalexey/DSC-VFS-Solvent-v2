@@ -78,7 +78,7 @@ class S3Driver(StorageDriver):
         )
         try:
             self._sign(request, hashlib.sha256(b"").hexdigest(), body=b"")
-            self._open(request)
+            self._open(request, timeout=(self.timeout_connect or 30))
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise StorageError(f"S3: не удалось подключиться: {exc}") from exc
 
@@ -169,8 +169,10 @@ class S3Driver(StorageDriver):
             request.add_header("Content-Type", content_type)
         request.add_header("Authorization", authorization)
 
-    def _open(self, request: urllib.request.Request) -> urllib.request.Response:
-        return urllib.request.urlopen(request, timeout=60)
+def _open(
+    self, request: urllib.request.Request, timeout: int | None = None
+) -> urllib.request.Response:
+    return urllib.request.urlopen(request, timeout=(timeout if timeout is not None else (self.timeout_op or 60)))
 
     def _error(self, prefix: str, exc: Exception) -> StorageError:
         status = ""

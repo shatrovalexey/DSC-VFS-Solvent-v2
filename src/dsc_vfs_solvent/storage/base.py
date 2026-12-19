@@ -40,11 +40,18 @@ class StorageDriver(ABC):
         password: str,
         chunk_size: int,
         max_attempts: int = 3,
+        timeout_connect: int | None = None,
+        timeout_op: int | None = None,
     ) -> None:
         self.account = account
         self.password = password
         self.chunk_size = chunk_size
         self.max_attempts = max(1, max_attempts)
+        # Таймауты: явное значение из account (timeout_connect/timeout_op),
+        # переданный параметр, либо дефолт из AppSettings — если ничего не
+        # задано, используем разумные значения по умолчанию.
+        self.timeout_connect = timeout_connect
+        self.timeout_op = timeout_op
 
     def prepare(self) -> Self:
         """Установить соединение, повторив попытку до `max_attempts` раз."""

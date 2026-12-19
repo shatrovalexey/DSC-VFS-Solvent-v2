@@ -63,7 +63,9 @@ class WebDAVDriver(StorageDriver):
             url = self._build_url()
             request = urllib.request.Request(url, method="MKCOL")
             try:
-                self._opener().open(request, timeout=300)
+                self._opener().open(
+                    request, timeout=(self.timeout_connect or 300)
+                )
             except urllib.error.HTTPError as exc:
                 # 405 (уже существует) или 301/302 (редирект) — не ошибка.
                 if exc.code not in (405, 301, 302, 307, 308):
@@ -81,7 +83,7 @@ class WebDAVDriver(StorageDriver):
         request = urllib.request.Request(url, data=message, method="PUT")
         request.add_header("Content-Type", "application/octet-stream")
         try:
-            self._opener().open(request, timeout=300)
+            self._opener().open(request, timeout=(self.timeout_op or 300))
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise self._error("ошибка сохранения", exc) from exc
         return remote_id
@@ -90,7 +92,7 @@ class WebDAVDriver(StorageDriver):
         url = self._build_url(remote_id)
         request = urllib.request.Request(url, method="GET")
         try:
-            with self._opener().open(request, timeout=300) as resp:
+            with self._opener().open(request, timeout=(self.timeout_op or 300)) as resp:
                 return resp.read()
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise self._error("ошибка чтения", exc) from exc
@@ -99,7 +101,7 @@ class WebDAVDriver(StorageDriver):
         url = self._build_url(remote_id)
         request = urllib.request.Request(url, method="DELETE")
         try:
-            self._opener().open(request, timeout=300)
+            self._opener().open(request, timeout=(self.timeout_op or 300))
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
                 raise self._error("ошибка удаления", exc) from exc

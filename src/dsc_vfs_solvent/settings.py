@@ -46,6 +46,23 @@ class AppSettings(BaseModel):
     # на одного пользователя (replicate/dereplicate/migrate). Защита пула
     # соединений хранилищ и БД от перегрузки тяжёлыми операциями.
     max_active_ops_per_user: int = Field(default=4, ge=1, le=1000)
+    # Таймауты хранилищ по умолчанию для каждого типа драйвера (секунды).
+    # Ключ — тип драйвера (ftp/ftps/sftp/imap/webdav/s3/vk/smb). Для каждого
+    # типа два таймаута: `connect` — установление соединения, `op` — одна
+    # операция (store/fetch/purge). Эти значения берутся, если у аккаунта не
+    # задан собственный таймаут (timeout_connect/timeout_op).
+    storage_timeouts: dict[str, dict[str, int]] = Field(
+        default_factory=lambda: {
+            "ftp": {"connect": 30, "op": 60},
+            "ftps": {"connect": 30, "op": 60},
+            "sftp": {"connect": 30, "op": 60},
+            "imap": {"connect": 60, "op": 60},
+            "webdav": {"connect": 300, "op": 300},
+            "s3": {"connect": 30, "op": 60},
+            "vk": {"connect": 60, "op": 120},
+            "smb": {"connect": 30, "op": 60},
+        }
+    )
     # Ограничение частоты запросов к эндпоинтам аутентификации:
     # максимум rate_limit_max событий (по IP или e-mail) за rate_limit_window
     # секунд — защита от brute-force и перебора кодов.

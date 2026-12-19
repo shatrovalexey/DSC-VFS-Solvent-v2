@@ -15,8 +15,15 @@ from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, St
 class SFTPDriver(StorageDriver):
     def _connect(self) -> None:
         try:
-            self._transport = paramiko.Transport((self.account.host, self.account.port or 22))
-            self._transport.connect(username=self.account.login, password=self.password)
+            self._transport = paramiko.Transport(
+                (self.account.host, self.account.port or 22)
+            )
+            self._transport.banner_timeout = self.timeout_connect or 30
+            self._transport.connect(
+                username=self.account.login,
+                password=self.password,
+                timeout=self.timeout_connect or 30,
+            )
             self.connection = paramiko.SFTPClient.from_transport(self._transport)
             target = self.account.path or DEFAULT_ACCOUNT_PATH
             try:
@@ -41,8 +48,17 @@ class SFTPDriver(StorageDriver):
         except (paramiko.SSHException, OSError):
             return False
 
+    def _set_op_timeout(self) -> None:
+        try:
+            sock = self._transport.sock
+            if sock is not None:
+                sock.settimeout(self.timeout_op or 60)
+        except (paramiko.SSHException, OSError, AttributeError):
+            pass
+
     def _do_store(self, message: bytes) -> str:
         try:
+            self._set_op_timeout()
             remote_id = self._new_remote_id()
             with self.connection.open(remote_id, "wb") as fh:
                 fh.write(message)
@@ -52,6 +68,7 @@ class SFTPDriver(StorageDriver):
 
     def _do_fetch(self, remote_id: str) -> bytes:
         try:
+            self._set_op_timeout()
             with self.connection.open(remote_id, "rb") as fh:
                 return fh.read()
         except (paramiko.SSHException, OSError) as exc:
@@ -59,6 +76,7 @@ class SFTPDriver(StorageDriver):
 
     def _do_purge(self, remote_id: str) -> bool:
         try:
+            self._set_op_timeout()
             self.connection.remove(remote_id)
             return True
         except (paramiko.SSHException, OSError) as exc:

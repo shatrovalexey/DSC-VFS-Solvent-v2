@@ -827,7 +827,12 @@ def _prepare_account_driver(
     вызывает `prepare()`. При неудаче соединения `prepare()` выбрасывает
     `StorageError`. Соединение закрывается до возврата.
     """
-    driver = build_driver(account=account, password=password, chunk_size=settings.chunk_size)
+    driver = build_driver(
+        account=account,
+        password=password,
+        chunk_size=settings.chunk_size,
+        storage_timeouts=settings.storage_timeouts,
+    )
     try:
         driver.prepare()
     finally:

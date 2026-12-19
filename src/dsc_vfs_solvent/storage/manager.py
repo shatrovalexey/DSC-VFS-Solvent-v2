@@ -55,9 +55,13 @@ class StorageManager:
         driver_factory: Callable[[Account], StorageDriver] | None = None,
         driver_cache: DriverCache | None = None,
         master_key: str | None = None,
+        storage_timeouts: dict[str, dict[str, int]] | None = None,
     ) -> None:
         self.db = db
         self.chunk_size = chunk_size
+        # Дефолтные таймауты по типу драйвера (из AppSettings.storage_timeouts),
+        # используется дефолтной фабрикой драйверов (без внедрённой фабрики).
+        self.storage_timeouts = storage_timeouts
         # Фабрика драйверов хранилища. Создаёт экземпляр нужного драйвера для
         # аккаунта (в т.ч. расшифровывает пароль аккаунта ключом пользователя
         # внутри — менеджер не знает о user_key). Внедряется из зависимостей.
@@ -142,7 +146,10 @@ class StorageManager:
         оставляется пустым. Выбор класса выполняется единой фабрикой в
         `storage.factory.build_driver`.
         """
-        return build_driver(account=account, password="", chunk_size=self.chunk_size)
+        return build_driver(
+            account=account, password="", chunk_size=self.chunk_size,
+            storage_timeouts=self.storage_timeouts,
+        )
 
     def _encrypt_node_password(self, password: str) -> str:
         """Зашифровать ключ части файла перед записью в БД.
@@ -170,7 +177,10 @@ class StorageManager:
 
     def _driver(self, account: Account) -> StorageDriver:
         password = self._account_password(account)
-        return build_driver(account=account, password=password, chunk_size=self.chunk_size)
+        return build_driver(
+            account=account, password=password, chunk_size=self.chunk_size,
+            storage_timeouts=self.storage_timeouts,
+        )
 
     def _enabled_accounts(self, user_id: int) -> list[Account]:
         accounts = [

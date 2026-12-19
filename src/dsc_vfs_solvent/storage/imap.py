@@ -19,12 +19,22 @@ class IMAPDriver(StorageDriver):
         """Папка ящика для хранения частей (account.path или `_vfs`)."""
         return self.account.path or DEFAULT_ACCOUNT_PATH
 
+    def _set_sock_timeout(self, seconds: int | None) -> None:
+        """Установить таймаут сокета IMAP-соединения."""
+        try:
+            sock = self.connection.sock
+            if sock is not None:
+                sock.settimeout(seconds)
+        except (imaplib.IMAP4.error, OSError):
+            pass
+
     def _connect(self) -> None:
         try:
             self.connection = imaplib.IMAP4_SSL(
                 host=self.account.host,
                 port=self.account.port or 993,
             )
+            self._set_sock_timeout(self.timeout_connect or 60)
             self.connection.login(self.account.login, self.password)
             mailbox = self.mailbox
             try:
@@ -45,6 +55,7 @@ class IMAPDriver(StorageDriver):
 
     def _do_store(self, message: bytes) -> str:
         try:
+            self._set_sock_timeout(self.timeout_op or 60)
             hex_data = binascii.b2a_hex(message).decode("ascii")
             msg = email.message.Message()
             msg.set_payload(hex_data)
@@ -65,6 +76,7 @@ class IMAPDriver(StorageDriver):
 
     def _do_fetch(self, remote_id: str) -> bytes:
         try:
+            self._set_sock_timeout(self.timeout_op or 60)
             status, data = self.connection.uid("FETCH", remote_id, "(RFC822)")
             if status != "OK":
                 raise StorageError(f"IMAP: FETCH вернул {status!r}")
@@ -76,6 +88,7 @@ class IMAPDriver(StorageDriver):
 
     def _do_purge(self, remote_id: str) -> bool:
         try:
+            self._set_sock_timeout(self.timeout_op or 60)
             self.connection.uid("STORE", remote_id, "+FLAGS", r"(\Deleted)")
             status, _ = self.connection.expunge()
             if status != "OK":

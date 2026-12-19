@@ -37,7 +37,10 @@ ALL_DRIVERS: frozenset[str] = frozenset(DRIVER_CLASSES)
 
 
 def build_driver(
-    account: Account, password: str, chunk_size: int
+    account: Account,
+    password: str,
+    chunk_size: int,
+    storage_timeouts: dict[str, dict[str, int]] | None = None,
 ) -> StorageDriver:
     """Создать экземпляр драйвера для аккаунта.
 
@@ -46,10 +49,21 @@ def build_driver(
     (уже расшифрованным) паролем. Пароль НЕ расшифровывается здесь — это
     обязанность вызывающего (фабрики зависят, знают user_key или словарь
     паролей публичной ссылки).
+
+    `storage_timeouts` — словарь дефолтных таймаутов по типу драйвера
+    (обычно из `AppSettings.storage_timeouts`): {driver: {"connect": N, "op": N}}.
+    Таймауты для аккаунта резолвятся так: явное значение аккаунта
+    (timeout_connect/timeout_op), иначе дефолт по типу из `storage_timeouts`",
+    иначе — встроенный дефолт драйвера.
     """
     driver_cls = DRIVER_CLASSES.get(account.driver, IMAPDriver)
+    defaults = (storage_timeouts or {}).get(account.driver) or {}
+    timeout_connect = account.timeout_connect or defaults.get("connect")
+    timeout_op = account.timeout_op or defaults.get("op")
     return driver_cls(
         account=account,
         password=password,
         chunk_size=chunk_size,
+        timeout_connect=timeout_connect,
+        timeout_op=timeout_op,
     )

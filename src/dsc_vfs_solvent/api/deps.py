@@ -85,7 +85,9 @@ def _make_driver_factory(
             password = crypto.decrypt_account_password(
                 account.password_cipher, user_key
             )
-        return build_driver(account, password, settings.chunk_size)
+        return build_driver(
+            account, password, settings.chunk_size, settings.storage_timeouts
+        )
 
     return factory
 
@@ -103,7 +105,9 @@ def _make_public_driver_factory(
 
     def factory(account: Account) -> StorageDriver:
         password = passwords.get(account.id, "")
-        return build_driver(account, password, settings.chunk_size)
+        return build_driver(
+            account, password, settings.chunk_size, settings.storage_timeouts
+        )
 
     return factory
 
@@ -144,6 +148,7 @@ def build_storage_manager(
         driver_factory=factory,
         driver_cache=cache,
         master_key=settings.master_key,
+        storage_timeouts=settings.storage_timeouts,
     )
 
 

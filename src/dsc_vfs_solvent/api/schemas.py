@@ -90,6 +90,12 @@ class AccountCreate(BaseModel):
     path: str = ""
     enabled: bool = True
     label: str = ""
+    timeout_connect: int = Field(
+        default=0, ge=0, description="Таймаут соединения, сек (0 — дефолт по типу)"
+    )
+    timeout_op: int = Field(
+        default=0, ge=0, description="Таймаут операции, сек (0 — дефолт по типу)"
+    )
 
 
 class AccountUpdate(BaseModel):
@@ -100,6 +106,8 @@ class AccountUpdate(BaseModel):
     password: str | None = None
     path: str | None = None
     enabled: bool | None = None
+    timeout_connect: int | None = Field(default=None, ge=0)
+    timeout_op: int | None = Field(default=None, ge=0)
 
 
 class AccountOut(BaseModel):
@@ -113,6 +121,8 @@ class AccountOut(BaseModel):
     login: str
     path: str
     enabled: bool
+    timeout_connect: int = 0
+    timeout_op: int = 0
     created_at: dt.datetime
     nodes_count: int = 0
 
