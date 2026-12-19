@@ -91,6 +91,11 @@ class AppSettings(BaseModel):
     # интеграция с прокси выключена (всё работает как раньше). См. модуль
     # `storage/proxy_transport.py`.
     proxy_gateway_url: str = ""
+    # Адрес HTTP(S)-прокси (nginx-слой proxy-проекта) для доступа к HTTP-хранилищам
+    # (VK/WebDAV/S3), например "http://127.0.0.1:8080". Задаётся напрямую настройкой;
+    # если пусто — адрес пробуется получить у SDK «Ворот» (если SDK это умеет).
+    # Пусто и недоступно → прямое подключение без прокси.
+    proxy_nginx_url: str = ""
     # Тип шлюза, запрашиваемый у «Ворот» через SDK get_gateway(type=...):
     # "socks5" — единый SOCKS5-шлюз (по умолчанию), "mutex" — мультиплекс-шлюз
     # (HTTP/HTTPS-хранилища). Пустой gateway_url → интеграция выключена.
@@ -253,6 +258,7 @@ class AppSettings(BaseModel):
             "CODE_TTL_SECONDS": "code_ttl_seconds",
             "VERIFY_ACCOUNT_ON_SAVE": "verify_account_on_save",
             "PROXY_GATEWAY_URL": "proxy_gateway_url",
+            "PROXY_NGINX_URL": "proxy_nginx_url",
             "PROXY_MODE": "proxy_mode",
             "PROXY_POOL_SIZE": "proxy_pool_size",
             "PROXY_MAX_CONNECTIONS": "proxy_max_connections",

@@ -81,6 +81,7 @@ def _make_driver_factory(
     user_key — изоляция слоя БД от хранилищ.
     """
     op_retries, retry_delay = _retry_params(settings)
+    proxy_url = settings.proxy_nginx_url
 
     def factory(account: Account) -> StorageDriver:
         password = ""
@@ -94,7 +95,7 @@ def _make_driver_factory(
             )
         return build_driver(
             account, password, settings.chunk_size, settings.storage_timeouts,
-            op_retries=op_retries, retry_delay=retry_delay,
+            op_retries=op_retries, retry_delay=retry_delay, proxy_url=proxy_url,
         )
 
     return factory
@@ -112,12 +113,13 @@ def _make_public_driver_factory(
     """
 
     op_retries, retry_delay = _retry_params(settings)
+    proxy_url = settings.proxy_nginx_url
 
     def factory(account: Account) -> StorageDriver:
         password = passwords.get(account.id, "")
         return build_driver(
             account, password, settings.chunk_size, settings.storage_timeouts,
-            op_retries=op_retries, retry_delay=retry_delay,
+            op_retries=op_retries, retry_delay=retry_delay, proxy_url=proxy_url,
         )
 
     return factory

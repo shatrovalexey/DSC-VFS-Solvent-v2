@@ -172,6 +172,12 @@ class S3Driver(StorageDriver):
 def _open(
     self, request: urllib.request.Request, timeout: int | None = None
 ) -> urllib.request.Response:
+    if self.proxy_url:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": self.proxy_url,
+                                         "https": self.proxy_url})
+        )
+        return opener.open(request, timeout=(timeout if timeout is not None else (self.timeout_op or 60)))
     return urllib.request.urlopen(request, timeout=(timeout if timeout is not None else (self.timeout_op or 60)))
 
     def _error(self, prefix: str, exc: Exception) -> StorageError:

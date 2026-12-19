@@ -44,10 +44,15 @@ class WebDAVDriver(StorageDriver):
         username = self.account.login or ""
         token = base64.b64encode(f"{username}:{self.password}".encode()).decode()
         auth_header = f"Basic {token}"
-        opener = urllib.request.build_opener(
+        handlers = [
             urllib.request.HTTPHandler(),
             urllib.request.HTTPSHandler(),
-        )
+        ]
+        if self.proxy_url:
+            # nginx-прокси (proxy-проект): шлём запросы через него.
+            handlers.append(urllib.request.ProxyHandler({"http": self.proxy_url,
+                                                         "https": self.proxy_url}))
+        opener = urllib.request.build_opener(*handlers)
         opener.addheaders = [("Authorization", auth_header)]
         return opener
 

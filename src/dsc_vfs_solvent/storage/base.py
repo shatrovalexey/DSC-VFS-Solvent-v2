@@ -45,6 +45,7 @@ class StorageDriver(ABC):
         timeout_op: int | None = None,
         op_retries: int = 3,
         retry_delay: float = 1.0,
+        proxy_url: str = "",
     ) -> None:
         self.account = account
         self.password = password
@@ -58,6 +59,9 @@ class StorageDriver(ABC):
         # задано, используем разумные значения по умолчанию.
         self.timeout_connect = timeout_connect
         self.timeout_op = timeout_op
+        # HTTP(S)-прокси для HTTP-драйверов (nginx-слой proxy-проекта). Пусто —
+        # без прокси. Драйверы, не работающие по HTTP, его игнорируют.
+        self.proxy_url = proxy_url or ""
 
     def prepare(self) -> Self:
         """Установить соединение, повторив попытку до `max_attempts` раз."""
