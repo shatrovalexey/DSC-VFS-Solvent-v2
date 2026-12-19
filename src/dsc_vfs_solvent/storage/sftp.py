@@ -19,10 +19,12 @@ class SFTPDriver(StorageDriver):
                 (self.account.host, self.account.port or 22)
             )
             self._transport.banner_timeout = self.timeout_connect or 30
+            sock = self._transport.sock
+            if sock is not None:
+                sock.settimeout(self.timeout_connect or 30)
             self._transport.connect(
                 username=self.account.login,
                 password=self.password,
-                timeout=self.timeout_connect or 30,
             )
             self.connection = paramiko.SFTPClient.from_transport(self._transport)
             target = self.account.path or DEFAULT_ACCOUNT_PATH
