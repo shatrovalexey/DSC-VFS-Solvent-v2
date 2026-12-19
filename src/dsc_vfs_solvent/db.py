@@ -28,6 +28,7 @@ from dsc_vfs_solvent.models import (
     LoginChallenge,
     PublicLink,
     ShareDownload,
+    UploadLog,
     UploadTask,
     User,
     VerificationCode,
@@ -1109,6 +1110,41 @@ class Database:
                     )
                 )
                 or 0
+            )
+
+    # -- Журнал попыток загрузки частей -----------------------------------
+
+    def record_upload_log(
+        self,
+        user_id: int,
+        file_item_id: str,
+        position: int,
+        account_id: int | None,
+        driver: str,
+        status: str,
+        attempt: int = 1,
+        error: str = "",
+        duration_ms: int = 0,
+    ) -> None:
+        """Записать в журнал одну попытку сохранить часть файла в хранилище.
+
+        Используется для анализа таймаутов и других проблем загрузки:
+        каждая попытка (включая фолбэк-перевыбор драйвера) фиксируется
+        отдельной строкой с драйвером, статусом, ошибкой и длительностью.
+        """
+        with self.session() as s:
+            s.add(
+                UploadLog(
+                    user_id=user_id,
+                    file_item_id=file_item_id,
+                    position=position,
+                    account_id=account_id,
+                    driver=driver,
+                    status=status,
+                    attempt=attempt,
+                    error=error[:1024],
+                    duration_ms=duration_ms,
+                )
             )
 
     # -- Публичные ссылки ----------------------------------------------------

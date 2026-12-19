@@ -58,7 +58,7 @@ class IMAPDriver(StorageDriver):
             if status != "OK":
                 raise StorageError(f"IMAP: append вернул {status!r}")
             response = data[0].split()
-            uid = response[2].rstrip(b")").decode("ascii")
+            uid = response[2].rstrip(b"]").decode("ascii")
             return uid
         except (imaplib.IMAP4.error, OSError) as exc:
             raise StorageError(f"IMAP: ошибка сохранения: {exc}") from exc

@@ -411,6 +411,49 @@ class UploadTask(Base):
     owner: Mapped[User] = relationship(back_populates="upload_tasks")
 
 
+class UploadLog(Base):
+    """Журнал попыток загрузки частей файла в хранилища.
+
+    Фиксирует каждую попытку сохранить часть в конкретный аккаунт: выбранный
+    драйвер, время, статус (ok/fail), текст ошибки (таймаут, отказ и т.п.)
+    и длительность операции. Используется для последующего анализа таймаутов
+    и других проблем с хранилищами (агрегация по account_id/driver/status).
+    """
+
+    __tablename__ = "upload_logs"
+
+    # Первичный ключ записи.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Владелец загрузки; при удалении пользователя записи удаляются каскадно.
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Файл, часть которого загружалась (FileItem.id); каскад с файлом.
+    file_item_id: Mapped[str] = mapped_column(
+        ForeignKey("file_items.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Номер части (позиция) в файле.
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Аккаунт хранилища, в который выполнялась попытка.
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # Тип драйвера хранилища (imap/webdav/ftp/... ) — для фильтра/агрегации.
+    driver: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    # Статус попытки: ok / fail.
+    status: Mapped[str] = mapped_column(String(8), default="ok", nullable=False)
+    # Номер попытки для этой части (1 — первичная, 2+ — фолбэк-перевыбор).
+    attempt: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # Текст ошибки (пусто при ok). Ограничен 1024 — не храним стеки целиком.
+    error: Mapped[str] = mapped_column(String(1024), default="", nullable=False)
+    # Длительность операции сохранения части, миллисекунды.
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Время/дата записи.
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class PublicLink(Base):
     """Публичная ссылка на скачивание файла (бессрочная, с ручным отзывом).
 

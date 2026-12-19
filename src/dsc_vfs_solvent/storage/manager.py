@@ -24,6 +24,7 @@ import random
 import shutil
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
@@ -269,6 +270,7 @@ class StorageManager:
                             file_id,
                             pool,
                             replication,
+                            user_id,
                         )
                         pending[future] = position
                         position += 1
@@ -323,6 +325,7 @@ class StorageManager:
         file_id: str,
         pool,
         replication: str = "low",
+        user_id: int | None = None,
     ) -> int:
         """Зашифровать и отправить часть, создав нужное число реплик.
 
@@ -351,34 +354,79 @@ class StorageManager:
         # запись при replication=high/medium: копии не ждут друг друга.
         written = 0
         last_error: BaseException | None = None
+        used_account_ids: set[int] = set()
         with ThreadPoolExecutor(
             max_workers=min(replicas, len(candidates)),
             thread_name_prefix="vfs-replica",
         ) as executor:
             futures = {
                 executor.submit(
-                    self._store_chunk_once, chunk, account, position, file_id, pool
+                    self._store_chunk_once,
+                    chunk, account, position, file_id, pool, account.id, user_id,
                 ): account
                 for account in candidates
             }
             for fut in as_completed(futures):
+                account = futures[fut]
+                used_account_ids.add(account.id)
                 try:
                     fut.result()
                     written += 1
                 except BaseException as exc:  # noqa: BLE001
                     # Сломанный драйвер закрываем и выбрасываем из пула — при
                     # следующем get он будет создан заново.
-                    pool.drop(futures[fut].id)
+                    pool.drop(account.id)
                     last_error = exc
                     log.warning(
                         "Не удалось сохранить копию части position=%s в аккаунт id=%s: %s",
-                        position, futures[fut].id, exc,
+                        position, account.id, exc,
                     )
-        if written < replicas:
-            raise StorageError(
-                f"Не удалось сохранить часть {position}: записано "
-                f"{written} из {replicas} копий"
-            ) from last_error
+
+        # Фолбэк: если записано меньше копий, чем нужно, добираем недостающие
+        # СЛУЧАЙНЫМ запасным аккаунтом среди включённых, где этой части ещё нет.
+        # Каждая попытка логируется в СУБД (UploadLog) для анализа таймаутов.
+        remaining = replicas - written
+        if remaining > 0:
+            try:
+                spare_candidates = [
+                    a for a in accounts if a.id not in used_account_ids
+                ]
+                spare_candidates.sort(key=lambda a: random.random())
+                for account in spare_candidates[:remaining]:
+                    used_account_ids.add(account.id)
+                    try:
+                        self._store_chunk_once(
+                            chunk, account, position, file_id, pool,
+                            account.id, user_id, attempt=written + 1,
+                        )
+                        written += 1
+                        if written >= replicas:
+                            break
+                    except BaseException as exc:  # noqa: BLE001
+                        pool.drop(account.id)
+                        last_error = exc
+                        log.warning(
+                            "Фолбэк: не удалось сохранить часть position=%s "
+                            "в аккаунт id=%s: %s",
+                            position, account.id, exc,
+                        )
+                if written < replicas:
+                    raise StorageError(
+                        f"Не удалось сохранить часть {position}: записано "
+                        f"{written} из {replicas} копий"
+                    ) from last_error
+            except StorageError:
+                raise
+            except BaseException as exc:  # noqa: BLE001
+                last_error = exc
+                log.warning(
+                    "Фолбэк для части position=%s прерван ошибкой: %s",
+                    position, exc,
+                )
+                raise StorageError(
+                    f"Не удалось сохранить часть {position}: записано "
+                    f"{written} из {replicas} копий"
+                ) from last_error
         return position
 
     def _store_chunk_once(
@@ -388,8 +436,15 @@ class StorageManager:
         position: int,
         file_id: str,
         pool,
+        account_id: int | None = None,
+        user_id: int | None = None,
+        attempt: int = 1,
     ) -> int:
         """Одна попытка: зашифровать и сохранить часть в указанный аккаунт.
+
+        Каждая попытка (включая фолбэк-перевыбор) логируется в СУБД
+        (UploadLog): драйвер, статус ok/fail, текст ошибки и длительность.
+        Это даёт материал для анализа таймаутов и других проблем хранилищ.
 
         Порядок: сначала часть пишется во внешнее хранилище, затем создаётся
         запись FileNode в БД. Если запись в БД не удалась, ранее сохранённая
@@ -401,21 +456,31 @@ class StorageManager:
         driver, lock = pool.get(account)
         password = crypto.new_password()
         payload = crypto.encrypt_cfb(chunk, password)
-        with lock:
-            remote_id = driver.store(payload)
-
+        driver_name = getattr(account, "driver", "") or ""
+        started = time.monotonic()
+        try:
+            with lock:
+                remote_id = driver.store(payload)
+        except BaseException as exc:  # noqa: BLE001
+            duration_ms = int((time.monotonic() - started) * 1000)
+            if user_id is not None:
+                self._log_attempt(
+                    user_id, file_id, position, account_id or account.id,
+                    driver_name, "fail", attempt, str(exc), duration_ms,
+                )
+            raise
+        duration_ms = int((time.monotonic() - started) * 1000)
         try:
             with self.db.session() as session:
-                session.add(
-                    FileNode(
-                        file_item_id=file_id,
-                        account_id=account.id,
-                        remote_id=remote_id,
-                        password=self._encrypt_node_password(password),
-                        checksum=hashlib.sha256(chunk).hexdigest(),
-                        position=position,
-                    )
+                node = FileNode(
+                    file_item_id=file_id,
+                    account_id=account.id,
+                    remote_id=remote_id,
+                    password=self._encrypt_node_password(password),
+                    checksum=hashlib.sha256(chunk).hexdigest(),
+                    position=position,
                 )
+                session.add(node)
                 session.flush()
         except BaseException:
             # Часть уже записана во внешнее хранилище, а запись в БД не
@@ -429,8 +494,52 @@ class StorageManager:
                     "после ошибки записи FileNode (position=%s)",
                     remote_id, account.id, position,
                 )
+            if user_id is not None:
+                self._log_attempt(
+                    user_id, file_id, position, account_id or account.id,
+                    driver_name, "fail", attempt,
+                    "Ошибка записи FileNode в БД", duration_ms,
+                )
             raise
+        else:
+            if user_id is not None:
+                self._log_attempt(
+                    user_id, file_id, position, account_id or account.id,
+                    driver_name, "ok", attempt, "", duration_ms,
+                )
         return position
+
+    def _log_attempt(
+        self,
+        user_id: int,
+        file_id: str,
+        position: int,
+        account_id: int | None,
+        driver: str,
+        status: str,
+        attempt: int,
+        error: str,
+        duration_ms: int,
+    ) -> None:
+        """Записать попытку сохранения части в журнал (best-effort)."""
+        try:
+            self.db.record_upload_log(
+                user_id=user_id,
+                file_item_id=file_id,
+                position=position,
+                account_id=account_id,
+                driver=driver,
+                status=status,
+                attempt=attempt,
+                error=error,
+                duration_ms=duration_ms,
+            )
+        except Exception:  # noqa: BLE001
+            log.warning(
+                "Не удалось записать лог загрузки части position=%s: %s",
+                position,
+                driver,
+            )
 
     def _cleanup_failed_store(self, file_id: str, user_id: int) -> None:
         """Best-effort очистка при неудачном сохранении: удалить remote-части и FileItem."""
