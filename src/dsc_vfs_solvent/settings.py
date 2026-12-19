@@ -113,6 +113,11 @@ class AppSettings(BaseModel):
     # внутренние сервисы). Через запятую. Помимо них всегда не проксируются
     # приватные/loopback-адреса и сам адрес шлюза.
     proxy_bypass: str = ""
+    # Запускать изолированный worker-процесс для операций с частями файлов
+    # (store/fetch/purge одной части). Внутри worker безопасно применять прокси
+    # (nginx/SDK/перехват сокетов), не затрагивая основной процесс (БД/HTTP/SMTP).
+    # Выключено = все операции выполняются в основном процессе (фолбэк).
+    worker_enabled: bool = False
     api_host: str = "127.0.0.1"
     api_port: int = 8000
     # Имена/IP, добавляемые в Subject Alternative Name сертификата (SAN).
@@ -264,6 +269,7 @@ class AppSettings(BaseModel):
             "PROXY_MAX_CONNECTIONS": "proxy_max_connections",
             "PROXY_CONNECT_TTL": "proxy_connect_ttl",
             "PROXY_BYPASS": "proxy_bypass",
+            "WORKER_ENABLED": "worker_enabled",
         }
         result: dict = {}
         for env_name, field in env_map.items():

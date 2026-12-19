@@ -23,6 +23,7 @@ from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
 from dsc_vfs_solvent.storage.factory import build_driver
 from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
 from dsc_vfs_solvent.storage.proxy_transport import ProxyTransport
+from dsc_vfs_solvent.storage.worker import ChunkWorkerClient
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -252,6 +253,8 @@ class _AppState:
         self.driver_caches: dict[str, DriverCache] = {}
         # Прокси-транспорт («Ворота») — ОБЩИЙ для всех пользователей.
         self.proxy_transport: ProxyTransport | None = None
+        # Изолированный worker-процесс для операций с частями файлов.
+        self.chunk_worker: ChunkWorkerClient | None = None
         # Ограниченный пул потоков для фоновых задач загрузки файлов.
         # Ограничивает число параллельных воркеров (см. upload_workers),
         # чтобы не исчерпать пул соединений к БД и хранилищам.
@@ -373,6 +376,15 @@ def _proxy_bypass(value: str) -> list[str]:
     return [p.strip() for p in value.split(",") if p.strip()]
 
 
+def get_chunk_worker() -> ChunkWorkerClient | None:
+    """Вернуть изолированный worker-процесс для операций с частями файлов.
+
+    Создаётся и запускается в `bootstrap` при `settings.worker_enabled`; здесь
+    возвращается общий экземпляр (или None, если worker выключен).
+    """
+    return app_state.chunk_worker
+
+
 def release_op_slot(user_id: int) -> None:
     """Освободить слот активной операции пользователя."""
     with app_state.ops_lock:
@@ -439,6 +451,21 @@ def bootstrap(settings: AppSettings) -> None:
     )
     # Если шлюз задан — включаем глобальный перехват socket.create_connection.
     app_state.proxy_transport.install()
+    # Изолированный worker-процесс для операций с частями файлов (если включён).
+    # Выполняет store/fetch/purge части в отдельном процессе — внутри безопасно
+    # применять прокси, не затрагивая основной процесс (БД/HTTP/SMTP).
+    if settings.worker_enabled:
+        worker = ChunkWorkerClient(settings)
+        app_state.chunk_worker = worker
+        worker.start()
+
+
+def stop_workers() -> None:
+    """Остановить фоновые worker-процессы (вызывается при завершении)."""
+    worker = app_state.chunk_worker
+    if worker is not None:
+        worker.stop()
+        app_state.chunk_worker = None
 
 
 def _clear_stuck_uploads(settings: AppSettings) -> None:
