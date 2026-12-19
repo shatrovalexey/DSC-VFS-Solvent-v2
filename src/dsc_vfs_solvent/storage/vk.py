@@ -102,11 +102,11 @@ class VKDriver(StorageDriver):
         body = bytearray()
         body.extend(
             f"--{boundary}\r\nContent-Disposition: form-data; "
-            f'name="file"; filename="part"\r\n'
-            f"Content-Type: application/octet-stream\r\n\r\n".encode("utf-8")
+            f'name="file"; filename="part.txt"\r\n'
+            f"Content-Type: text/plain\r\n\r\n".encode()
         )
         body.extend(message)
-        body.extend(f"\r\n--{boundary}--\r\n".encode("utf-8"))
+        body.extend(f"\r\n--{boundary}--\r\n".encode())
         request = urllib.request.Request(upload_url, data=bytes(body), method="POST")
         request.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
         try:

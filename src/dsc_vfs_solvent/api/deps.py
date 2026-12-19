@@ -65,6 +65,11 @@ def _optional_user_key(
     return None
 
 
+def _retry_params(settings: AppSettings) -> tuple[int, float]:
+    sr = settings.storage_retries or {}
+    return max(0, int(sr.get("attempts", 3))), max(0.0, float(sr.get("delay", 1.0)))
+
+
 def _make_driver_factory(
     settings: AppSettings, user_key: str | None
 ) -> Callable[[Account], StorageDriver]:
@@ -74,6 +79,7 @@ def _make_driver_factory(
     ключом пользователя (user_key). Менеджер и кэш драйверов не знают о
     user_key — изоляция слоя БД от хранилищ.
     """
+    op_retries, retry_delay = _retry_params(settings)
 
     def factory(account: Account) -> StorageDriver:
         password = ""
@@ -86,7 +92,8 @@ def _make_driver_factory(
                 account.password_cipher, user_key
             )
         return build_driver(
-            account, password, settings.chunk_size, settings.storage_timeouts
+            account, password, settings.chunk_size, settings.storage_timeouts,
+            op_retries=op_retries, retry_delay=retry_delay,
         )
 
     return factory
@@ -103,10 +110,13 @@ def _make_public_driver_factory(
     из снимка, снятого владельцем при создании ссылки.
     """
 
+    op_retries, retry_delay = _retry_params(settings)
+
     def factory(account: Account) -> StorageDriver:
         password = passwords.get(account.id, "")
         return build_driver(
-            account, password, settings.chunk_size, settings.storage_timeouts
+            account, password, settings.chunk_size, settings.storage_timeouts,
+            op_retries=op_retries, retry_delay=retry_delay,
         )
 
     return factory
@@ -135,6 +145,7 @@ def build_storage_manager(
         else "anonymous"
     )
     cache = app_state.driver_caches.get(cache_key)
+    op_retries, retry_delay = _retry_params(settings)
     factory = _make_driver_factory(settings, user_key)
     if cache is None:
         # Фабрика драйверов: расшифровывает пароль аккаунта ключом пользователя
@@ -149,6 +160,8 @@ def build_storage_manager(
         driver_cache=cache,
         master_key=settings.master_key,
         storage_timeouts=settings.storage_timeouts,
+        op_retries=op_retries,
+        retry_delay=retry_delay,
     )
 
 

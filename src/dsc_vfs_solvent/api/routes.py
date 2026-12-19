@@ -471,6 +471,16 @@ _FILES_FIELDS = [
         "label": "Проверять подключение аккаунта при сохранении",
         "hint": "Рекомендуется: при добавлении/изменении аккаунта устанавливать соединение с хранилищем",
     },
+    {
+        "key": "storage_retries_attempts",
+        "label": "Повторов операций с хранилищем",
+        "hint": "Сколько раз повторять store/fetch/purge при временных сбоях (после первой попытки)",
+    },
+    {
+        "key": "storage_retries_delay",
+        "label": "Пауза между повторами (сек)",
+        "hint": "Задержка между повторными попытками операции с хранилищем",
+    },
 ]
 _SMTP_FIELDS = [
     {
@@ -514,9 +524,25 @@ def _settings_field_meta() -> list[dict]:
     return meta
 
 
+def _section_values_by_key(settings) -> dict:
+    """Плоская карта «ключ формы → значение настройки».
+
+    Обычные поля читаются через getattr; вложенные настройки (storage_retries)
+    мапятся на отдельные ключи формы.
+    """
+    sr = settings.storage_retries or {}
+    return {
+        **{f["key"]: getattr(settings, f["key"]) for f in _settings_field_meta()
+           if f["key"] not in ("storage_retries_attempts", "storage_retries_delay")},
+        "storage_retries_attempts": sr.get("attempts", 3),
+        "storage_retries_delay": sr.get("delay", 1.0),
+    }
+
+
 def _settings_sections(settings) -> list[SectionOut]:
     """Разбить текущие runtime-настройки на смысловые разделы."""
     by_key = {f["key"]: f for f in _settings_field_meta()}
+    values = _section_values_by_key(settings)
     sections = []
     for key, title, keys in (
         ("rate_limits", "Ограничение частоты запросов",
@@ -525,13 +551,15 @@ def _settings_sections(settings) -> list[SectionOut]:
          ("token_ttl_seconds", "code_ttl_seconds")),
         ("files_workers", "Файлы и воркеры",
          ("chunk_size", "upload_workers", "max_active_uploads_per_user", "max_active_ops_per_user", "verify_account_on_save")),
+        ("storage_retries", "Повторы операций с хранилищами",
+         ("storage_retries_attempts", "storage_retries_delay")),
         ("smtp", "Почта (SMTP)",
          ("smtp_host", "smtp_port", "smtp_user", "smtp_password", "smtp_from")),
     ):
         fields = []
         for k in keys:
             meta = by_key[k]
-            value = getattr(settings, k)
+            value = values.get(k)
             # Пароль не возвращаем клиенту — только признак «задан» и пустое поле.
             out_value = "" if k == "smtp_password" else value
             fields.append({**meta, "value": out_value})
@@ -576,7 +604,18 @@ def admin_update_settings(
         )
     # Читаем текущий AppSettings заново, чтобы не потерять существующие
     # настройки файла, и накладываем только переданные поля.
-    updated = settings.model_copy(update=values)
+    # Вложенные параметры повторов (storage_retries_*) сворачиваются в dict.
+    retry_keys = ("storage_retries_attempts", "storage_retries_delay")
+    retry_parts = {k: values.pop(k) for k in retry_keys if k in values}
+    apply = dict(values)
+    if retry_parts:
+        current = dict(settings.storage_retries or {})
+        if "storage_retries_attempts" in retry_parts:
+            current["attempts"] = retry_parts["storage_retries_attempts"]
+        if "storage_retries_delay" in retry_parts:
+            current["delay"] = retry_parts["storage_retries_delay"]
+        apply["storage_retries"] = current
+    updated = settings.model_copy(update=apply)
     updated.save()
     return MessageResponse(message="Настройки сохранены — потребуется перезапуск сервера")
 
@@ -827,11 +866,14 @@ def _prepare_account_driver(
     вызывает `prepare()`. При неудаче соединения `prepare()` выбрасывает
     `StorageError`. Соединение закрывается до возврата.
     """
+    sr = settings.storage_retries or {}
     driver = build_driver(
         account=account,
         password=password,
         chunk_size=settings.chunk_size,
         storage_timeouts=settings.storage_timeouts,
+        op_retries=max(0, int(sr.get("attempts", 3))),
+        retry_delay=max(0.0, float(sr.get("delay", 1.0))),
     )
     try:
         driver.prepare()

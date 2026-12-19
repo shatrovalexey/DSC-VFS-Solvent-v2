@@ -56,12 +56,17 @@ class StorageManager:
         driver_cache: DriverCache | None = None,
         master_key: str | None = None,
         storage_timeouts: dict[str, dict[str, int]] | None = None,
+        op_retries: int = 3,
+        retry_delay: float = 1.0,
     ) -> None:
         self.db = db
         self.chunk_size = chunk_size
         # Дефолтные таймауты по типу драйвера (из AppSettings.storage_timeouts),
         # используется дефолтной фабрикой драйверов (без внедрённой фабрики).
         self.storage_timeouts = storage_timeouts
+        # Параметры повторов операций (из AppSettings.storage_retries).
+        self.op_retries = max(0, op_retries)
+        self.retry_delay = max(0.0, float(retry_delay))
         # Фабрика драйверов хранилища. Создаёт экземпляр нужного драйвера для
         # аккаунта (в т.ч. расшифровывает пароль аккаунта ключом пользователя
         # внутри — менеджер не знает о user_key). Внедряется из зависимостей.
@@ -149,6 +154,7 @@ class StorageManager:
         return build_driver(
             account=account, password="", chunk_size=self.chunk_size,
             storage_timeouts=self.storage_timeouts,
+            op_retries=self.op_retries, retry_delay=self.retry_delay,
         )
 
     def _encrypt_node_password(self, password: str) -> str:
@@ -180,6 +186,7 @@ class StorageManager:
         return build_driver(
             account=account, password=password, chunk_size=self.chunk_size,
             storage_timeouts=self.storage_timeouts,
+            op_retries=self.op_retries, retry_delay=self.retry_delay,
         )
 
     def _enabled_accounts(self, user_id: int) -> list[Account]:

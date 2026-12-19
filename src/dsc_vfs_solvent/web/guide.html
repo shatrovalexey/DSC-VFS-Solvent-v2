@@ -183,6 +183,107 @@
           пароль, каталог).
         </li>
       </ul>
+      <h3>Где взять данные для каждого драйвера</h3>
+      <p>Ниже — какие поля и где заполнять для каждого типа хранилища. Везде
+        <strong>пароль никогда не выводится на экран</strong> и хранится в
+        зашифрованном виде (вашим ключом). Если драйвер при сохранении
+        сообщает об ошибке подключения — проверяйте именно эти данные.</p>
+
+      <h4>FTP / FTPS</h4>
+      <ul>
+        <li><strong>Host / port</strong> — адрес и порт вашего FTP-сервера
+            (например, <code>ftp.example.com:21</code>); берётся в панели
+            хостинга/VPS в разделе «FTP» или в письме от хотера.</li>
+        <li><strong>Login / password</strong> — FTP-логин и пароль. У многих
+            хостинг-провайдеров это отдельная учётная запись FTP (создаётся
+            в панели), а не основной логин. Включённый <code>chroot</code>
+            ограничивает доступ домашним каталогом — это нормально.</li>
+        <li><strong>Path</strong> — папка на сервере (обычно пусто, по умолчанию
+            <code>_vfs</code>).</li>
+        <li><em>FTPS</em> — тот же сервер, но с шифрованием (explicit TLS).
+            Драйверу нужен доступ к сертификату; для самоподписанных — доверьте
+            его предварительно.</li>
+      </ul>
+
+      <h4>SFTP</h4>
+      <ul>
+        <li><strong>Host / port</strong> — SSH-сервер (по умолчанию 22), адрес
+            из панели хостинга/VPS.</li>
+        <li><strong>Login / password</strong> — пользователь SSH и его пароль
+            (либо пароль созданной в панели учётной записи). SFTP работает по
+            SSH; ключи пока не поддерживаются — используется пароль.</li>
+        <li><strong>Path</strong> — каталог на сервере (пусто = <code>_vfs</code>).</li>
+      </ul>
+
+      <h4>IMAP (почтовый ящик)</h4>
+      <ul>
+        <li><strong>Host / port</strong> — IMAP-сервер почты (например,
+            <code>imap.yandex.ru:993</code>, <code>imap.gmail.com:993</code>,
+            <code>imap.mail.ru:993</code>). Адрес и порт — в справке почтовой
+            службы (раздел «Настройки → IMAP»).</li>
+        <li><strong>Login</strong> — ваш адрес электронной почты.</li>
+        <li><strong>Password</strong> — пароль приложения. Для Яндекс.Почты,
+            Gmail и др. используется отдельный <strong>пароль приложения</strong>,
+            а не основной пароль аккаунта (создаётся в настройках безопасности
+            почты; включите «Доступ по IMAP», если он отключён).</li>
+        <li><strong>Path</strong> — имя папки ящика (пусто = <code>_vfs</code>).</li>
+      </ul>
+
+      <h4>WebDAV</h4>
+      <ul>
+        <li><strong>Host</strong> — адрес WebDAV-сервера (Nextcloud/ownCloud и
+            др.), например <code>cloud.example.com</code>.</li>
+        <li><strong>Login / password</strong> — пользователь и пароль этого
+            сервера. Для большинства облачных WebDAV-сервисов создаётся
+            отдельный <strong>пароль приложения</strong> в настройках.</li>
+        <li><strong>Path</strong> — каталог на сервере (пусто = <code>_vfs</code>).</li>
+        <li>Работает по <strong>HTTPS</strong>; при самоподписанном сертификате
+            добавьте его в доверенные.</li>
+      </ul>
+
+      <h4>S3 (объектное хранилище)</h4>
+      <ul>
+        <li><strong>Host</strong> — endpoint хранилища (например,
+            <code>s3.eu-central-1.amazonaws.com</code> для AWS,
+            <code>s3.us-east-005.backblazeb2.com</code> для Backblaze B2,
+            <code>https://&lt;account&gt;.r2.cloudflarestorage.com</code> для
+            Cloudflare R2).</li>
+        <li><strong>Login</strong> — <code>Access key ID</code> (ключ доступа).</li>
+        <li><strong>Password</strong> — <code>Secret access key</code> (секретный
+            ключ). Для AWS создаются в консоли IAM; для B2 — в «Application Keys»;
+            для R2 — в настройках аккаунта. Ключи живут <em>однократно</em> —
+            секрет записывается при создании, затем перестаёт показываться.</li>
+        <li><strong>Path</strong> — <strong>обязательно</strong> имя бакета
+            (одно слово, без слэшей).</li>
+      </ul>
+
+      <h4>SMB (Windows-шара)</h4>
+      <ul>
+        <li><strong>Host</strong> — IP или имя SMB-сервера (например,
+            <code>192.168.1.10</code> или <code>fileserver</code>).</li>
+        <li><strong>Port</strong> — 445 (по умолчанию).</li>
+        <li><strong>Login / password</strong> — пользователь и пароль Windows/домена,
+            у которого есть доступ к шаре (для гостевого доступа оставьте пустым,
+            если шаре разрешён анонимный вход).</li>
+        <li><strong>Path</strong> — <strong>обязательно</strong> имя общего ресурса
+            (share), например <code>shared</code>, <code>data</code> или
+            <code>C$</code>. Части кладутся в подпапку <code>_vfs</code> внутри шары.</li>
+      </ul>
+
+      <h4>VK (vk.com) — экспериментально</h4>
+      <ul>
+        <li><strong>Login</strong> — ваш <code>access_token</code> VK с правом
+            доступа <code>docs</code> (поле «Логин», а не пароль).</li>
+        <li><strong>Password</strong> — оставьте пустым (не используется).</li>
+        <li><strong>Path</strong> — пусто = личные документы; либо
+            <code>group_id</code> сообщества со знаком «-» (например
+            <code>-123456789</code>), чтобы грузить в документы сообщества.</li>
+        <li><strong>Host / port</strong> — не используются, можно оставить пустыми.</li>
+        <li>Токен получается приложением VK (OAuth) и может быть отозван после
+            смены пароля — требуйте его заново. Храните как пароль и передавайте
+            только своему серверу. См. предупреждение ниже.</li>
+      </ul>
+
       <h3>Про SMB</h3>
       <p>
         Драйвер <strong>SMB</strong> хранит части в общей сетевой папке (Windows-шара,

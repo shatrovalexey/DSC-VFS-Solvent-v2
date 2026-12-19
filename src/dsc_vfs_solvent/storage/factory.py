@@ -41,6 +41,8 @@ def build_driver(
     password: str,
     chunk_size: int,
     storage_timeouts: dict[str, dict[str, int]] | None = None,
+    op_retries: int = 3,
+    retry_delay: float = 1.0,
 ) -> StorageDriver:
     """Создать экземпляр драйвера для аккаунта.
 
@@ -55,6 +57,9 @@ def build_driver(
     Таймауты для аккаунта резолвятся так: явное значение аккаунта
     (timeout_connect/timeout_op), иначе дефолт по типу из `storage_timeouts`",
     иначе — встроенный дефолт драйвера.
+
+    `op_retries` — число повторов операции (store/fetch/purge), `retry_delay` —
+    пауза (секунды) между попытками. Берутся из `AppSettings.storage_retries`.
     """
     driver_cls = DRIVER_CLASSES.get(account.driver, IMAPDriver)
     defaults = (storage_timeouts or {}).get(account.driver) or {}
@@ -66,4 +71,6 @@ def build_driver(
         chunk_size=chunk_size,
         timeout_connect=timeout_connect,
         timeout_op=timeout_op,
+        op_retries=op_retries,
+        retry_delay=retry_delay,
     )

@@ -51,6 +51,8 @@ def make_driver(driver_cls, **overrides) -> object:
         max_attempts=1,
         timeout_connect=5,
         timeout_op=5,
+        op_retries=0,
+        retry_delay=0,
     )
 
 

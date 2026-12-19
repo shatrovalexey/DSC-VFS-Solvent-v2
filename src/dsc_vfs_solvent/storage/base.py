@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
 from typing import Self
 
@@ -42,11 +43,16 @@ class StorageDriver(ABC):
         max_attempts: int = 3,
         timeout_connect: int | None = None,
         timeout_op: int | None = None,
+        op_retries: int = 3,
+        retry_delay: float = 1.0,
     ) -> None:
         self.account = account
         self.password = password
         self.chunk_size = chunk_size
         self.max_attempts = max(1, max_attempts)
+        # Число повторов операции (store/fetch/purge) и пауза между ними.
+        self.op_retries = max(0, op_retries)
+        self.retry_delay = max(0.0, float(retry_delay))
         # Таймауты: явное значение из account (timeout_connect/timeout_op),
         # переданный параметр, либо дефолт из AppSettings — если ничего не
         # задано, используем разумные значения по умолчанию.
@@ -71,9 +77,56 @@ class StorageDriver(ABC):
                     self.finish()
                 except Exception:  # noqa: BLE001
                     pass
+                if attempt < self.max_attempts and self.retry_delay:
+                    time.sleep(self.retry_delay)
         raise StorageError(
             f"Не удалось подключиться к {self.account.driver}: {last_error}"
         ) from last_error
+
+    def _reconnect(self) -> None:
+        """Принудительно закрыть и переустановить соединение."""
+        try:
+            self.finish()
+        except Exception:  # noqa: BLE001
+            pass
+        self.prepare()
+
+    def _run_with_retry(self, op, *args):
+        """Выполнить операцию с повторами и переподключением между попытками.
+
+        `op` — вызываемый, соответствующий `_do_store/_do_fetch/_do_purge` для
+        текущего (живого) соединения. При `StorageError` операция повторяется
+        до `op_retries` раз: между попытками соединение перезапускается через
+        `_reconnect` и делается пауза `retry_delay`. Драйвер может переопределить
+        `_should_retry`, чтобы не повторять неустранимые ошибки (например 404).
+        """
+        last_error: Exception | None = None
+        for attempt in range(self.op_retries + 1):
+            try:
+                return op()
+            except StorageError as exc:
+                last_error = exc
+                log.warning(
+                    "Операция с %s не удалась (попытка %s/%s): %s",
+                    self.account.driver, attempt + 1, self.op_retries + 1, exc,
+                )
+                if attempt >= self.op_retries or not self._should_retry(exc):
+                    break
+                self._reconnect()
+                if self.retry_delay:
+                    time.sleep(self.retry_delay)
+        if isinstance(last_error, StorageError):
+            raise last_error
+        raise StorageError(f"Операция с {self.account.driver} не удалась: {last_error}")
+
+    def _should_retry(self, error: StorageError) -> bool:
+        """Определить, стоит ли повторять операцию при данной ошибке.
+
+        По умолчанию повторяются все StorageError. Драйверы с «неустранимыми»
+        ошибками (например 404 Not Found — объект уже удалён) переопределяют
+        метод и возвращают False для таких ошибок, чтобы не тратить попытки.
+        """
+        return True
 
     @abstractmethod
     def _connect(self) -> None:
@@ -102,11 +155,17 @@ class StorageDriver(ABC):
         return self._store(message)
 
     def _store(self, message: bytes) -> str:
-        """Сохранить часть файла.
+        """Сохранить часть файла с повторами и переподключением.
 
-        Перед операцией проверяется актуальность соединения; при
-        необходимости выполняется переподключение.
+        Каждая попытка перепроверяет актуальность соединения (`_ensure_ready`),
+        затем выполняет `_do_store`. При `StorageError` повторяется до
+        `op_retries` раз.
         """
+        return self._run_with_retry(
+            lambda: self._store_once(message)
+        )
+
+    def _store_once(self, message: bytes) -> str:
         self._ensure_ready()
         return self._do_store(message)
 
@@ -119,11 +178,12 @@ class StorageDriver(ABC):
         return self._fetch(remote_id)
 
     def _fetch(self, remote_id: str) -> bytes:
-        """Получить часть файла.
+        """Получить часть файла с повторами и переподключением."""
+        return self._run_with_retry(
+            lambda: self._fetch_once(remote_id)
+        )
 
-        Перед операцией проверяется актуальность соединения; при
-        необходимости выполняется переподключение.
-        """
+    def _fetch_once(self, remote_id: str) -> bytes:
         self._ensure_ready()
         return self._do_fetch(remote_id)
 
@@ -136,11 +196,12 @@ class StorageDriver(ABC):
         return self._purge(remote_id)
 
     def _purge(self, remote_id: str) -> bool:
-        """Удалить часть файла.
+        """Удалить часть файла с повторами и переподключением."""
+        return self._run_with_retry(
+            lambda: self._purge_once(remote_id)
+        )
 
-        Перед операцией проверяется актуальность соединения; при
-        необходимости выполняется переподключение.
-        """
+    def _purge_once(self, remote_id: str) -> bool:
         self._ensure_ready()
         return self._do_purge(remote_id)
 

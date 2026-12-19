@@ -257,6 +257,8 @@ ADMIN_EDITABLE_FIELDS = frozenset({
     "max_active_uploads_per_user",
     "max_active_ops_per_user",
     "verify_account_on_save",
+    "storage_retries_attempts",
+    "storage_retries_delay",
     "smtp_host",
     "smtp_port",
     "smtp_user",
@@ -281,6 +283,8 @@ class SettingsUpdate(BaseModel):
     max_active_uploads_per_user: int | None = Field(default=None, ge=1, le=1000)
     max_active_ops_per_user: int | None = Field(default=None, ge=1, le=1000)
     verify_account_on_save: bool | None = None
+    storage_retries_attempts: int | None = Field(default=None, ge=0, le=100)
+    storage_retries_delay: float | None = Field(default=None, ge=0, le=3600)
     smtp_host: str | None = Field(default=None, max_length=255)
     smtp_port: int | None = Field(default=None, ge=1, le=65_535)
     smtp_user: str | None = Field(default=None, max_length=255)
