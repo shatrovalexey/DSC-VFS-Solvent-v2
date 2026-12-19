@@ -159,19 +159,14 @@ docker compose up -d --build
   **Password** оставьте пустым.
 - **Path** — пусто = личные документы, либо `group_id` сообщества со знаком «-».
 - **Host / port** — не используются.
+- Подробнее о получении токена: **[VK: получение access_token](docs/guide/14-vk-access-token.md)**.
 
 #### Как получить access_token с правом `docs`
-Драйверу нужен **пользовательский** токен (не сервисный/защищённый ключ мини-приложения).
-1. Возьмите **App ID** приложения (`vk.com/apps?act=manage` → настройки → «App ID»);
-   это число (например `54978960`).
-2. Войдите в VK под нужным аккаунтом и откройте:
-   ```
-   https://oauth.vk.com/authorize?client_id=<APP_ID>&display=page&redirect_uri=https://oauth.vk.com/blank.html&scope=docs&response_type=token&v=5.131
-   ```
-3. Подтвердите права; из адресной строки `oauth.vk.ru/blank.html#access_token=<ТОКЕН>&...`
-   скопируйте значение после `access_token=` (удобно в консоли браузера:
-   `new URLSearchParams(location.hash.slice(1)).get("access_token")`).
-4. Впишите токен в поле **Login** аккаунта VK.
+Драйверу нужен **пользовательский** токен (не сервисный/защищённый ключ
+мини-приложения). Пошаговая инструкция с получением App ID, OAuth-ссылкой
+и извлечением токена — в отдельной странице документации:
+
+**[VK: получение access_token](docs/guide/14-vk-access-token.md)**
 
 #### Стабильность работы и повторы
 - VK **не является объектным хранилищем** и не гарантирует стабильность
