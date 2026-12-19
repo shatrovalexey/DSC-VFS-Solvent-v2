@@ -12,6 +12,38 @@ import io
 from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
 
 
+class _STOUFTPS(ftplib.FTP_TLS):
+    """FTPS-клиент, запоминающий первичный ответ команды STOU.
+
+    vsftpd при STOU отдаёт имя созданного файла в первичном ответе пересылки
+    (например '150 FILE: STOU.9'), а не в финальном '226 Transfer complete.'.
+    `ftplib` парсит первичный ответ в `ntransfercmd`, поэтому подкласс
+    перехватывает `getresp` и сохраняет имя файла для последующего чтения.
+    """
+
+    def __init__(self, conn: ftplib.FTP) -> None:
+        # Делегируем низкоуровневый интерфейс внешнему соединению: переносим
+        # атрибуты/состояние сокета, чтобы все методы FTPS работали поверх него.
+        self.__dict__.update(conn.__dict__)
+        self.last_primary: str = ""
+
+    def getresp(self) -> str:
+        """Перехват ответа: сохраняем строки, содержащие имя файла (150)."""
+        resp = super().getresp()
+        if resp and resp.startswith("150") and "FILE" in resp.upper():
+            self.last_primary = resp
+        return resp
+
+    @property
+    def last_stou_name(self) -> str:
+        """Имя файла из первичного ответа STOU или пустая строка."""
+        if not self.last_primary:
+            return ""
+        if ":" in self.last_primary:
+            return self.last_primary.split(":")[-1].strip().split()[-1]
+        return self.last_primary.split()[-1]
+
+
 class FTPSDriver(StorageDriver):
     def _connect(self) -> None:
         try:
@@ -51,10 +83,19 @@ class FTPSDriver(StorageDriver):
         try:
             self._set_op_timeout()
             fh = io.BytesIO(message)
-            # STOU — сохранить с уникальным именем; сервер возвращает имя файла.
-            response = self.connection.storbinary("STOU", fh, blocksize=self.chunk_size)
+            # STOU — сохранить с уникальным именем. Имя файла сервер отдаёт в
+            # ПЕРВИЧНОМ ответе пересылки (например '150 FILE: STOU.9'), в то
+            # время как финальный ответ (226 Transfer complete.) имени не
+            # содержит. Поэтому имя берём из 150-строки через подкласс,
+            # сохраняющий последний первичный ответ.
+            connection = _STOUFTPS(self.connection)
+            fh.seek(0)
+            connection.storbinary("STOU", fh, blocksize=self.chunk_size)
             fh.close()
-            return response.split()[-1]
+            name = connection.last_stou_name
+            if not name:
+                raise StorageError("FTPS: сервер не вернул имя файла по STOU")
+            return name
         except (ftplib.all_errors, OSError) as exc:
             raise StorageError(f"FTPS: ошибка сохранения: {exc}") from exc
 
