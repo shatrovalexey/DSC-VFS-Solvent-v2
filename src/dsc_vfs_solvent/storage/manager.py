@@ -36,6 +36,12 @@ from dsc_vfs_solvent.models import Account, FileItem, FileNode
 from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
 from dsc_vfs_solvent.storage.driver_cache import DriverCache
 from dsc_vfs_solvent.storage.factory import build_driver
+from dsc_vfs_solvent.storage.worker import (
+    OP_FETCH_CHUNK,
+    OP_PURGE_CHUNK,
+    OP_STORE_CHUNK,
+    ChunkWorkerClient,
+)
 
 log = get_logger(__name__)
 
@@ -43,6 +49,13 @@ log = get_logger(__name__)
 # Каждая часть не превышает chunk_size, поэтому пиковое потребление RAM
 # ≈ max_pending * chunk_size, а не размер всего файла.
 MAX_PENDING = 32
+
+
+def _to_bytes(value) -> bytes:
+    """Перевести IPC-значение в bytes (worker отдаёт родные байты)."""
+    if isinstance(value, bytes):
+        return value
+    return bytes(value or b"")
 
 
 class StorageManager:
@@ -58,6 +71,8 @@ class StorageManager:
         storage_timeouts: dict[str, dict[str, int]] | None = None,
         op_retries: int = 3,
         retry_delay: float = 1.0,
+        chunk_worker: ChunkWorkerClient | None = None,
+        account_password: Callable[[int, int], str] | None = None,
     ) -> None:
         self.db = db
         self.chunk_size = chunk_size
@@ -80,6 +95,59 @@ class StorageManager:
         # файлов (FileNode.password). Если не задан — пароли частей хранятся
         # в открытом виде (поведение по умолчанию для обратной совместимости).
         self.master_key = master_key
+        # Опциональный изолированный worker-процесс (транспорт частей).
+        # Если включён (`worker_enabled`) — операции store/fetch/purge части
+        # маршрутизируются через него; иначе — inline-путь как прежде.
+        self.chunk_worker = chunk_worker
+        # Колбэк расшифровки пароля аккаунта (account_id, user_id) -> str.
+        # Нужен, чтобы передать пароль в worker-процесс; внедряется из
+        # зависимостей (через keyring). Если None — worker-ветка недоступна.
+        self._account_password = account_password
+
+    def _worker_active(self) -> bool:
+        """Включён ли транспорт через worker-процесс.
+
+        Worker активен только если он включён настройкой, процесс жив и
+        есть колбэк расшифровки пароля аккаунта. Иначе — inline-путь как
+        прежде (фолбэк на традиционный обмен байтами).
+        """
+        return bool(
+            self.chunk_worker is not None
+            and self.chunk_worker.enabled
+            and self.chunk_worker.healthy()
+            and self._account_password is not None
+        )
+
+    def _worker_password(self, account_id: int, user_id: int) -> str:
+        """Расшифровать пароль аккаунта для передачи в worker."""
+        assert self._account_password is not None
+        return self._account_password(account_id, user_id) or ""
+
+    def _purge_remote(
+        self, account: Account, remote_id: str, user_id: int | None = None
+    ) -> bool:
+        """Удалить remote-часть через worker или inline-драйвер.
+
+        Общая точка удаления отдельной части: при активном worker маршрутизирует
+        `purge` в изолированный процесс, иначе — через inline-драйвер (из
+        общего кэша, если он есть).
+        """
+        if self._worker_active() and user_id is not None:
+            self.chunk_worker.dispatch(
+                OP_PURGE_CHUNK,
+                {
+                    "user_id": user_id,
+                    "account_id": account.id,
+                    "remote_id": remote_id,
+                    "password": self._worker_password(account.id, user_id),
+                },
+            )
+            return True
+        driver = self._driver_factory(account).prepare()
+        try:
+            return driver.purge(remote_id)
+        finally:
+            driver.finish()
 
     # -- Переиспользование авторизованных драйверов -------------------------
 
@@ -462,22 +530,45 @@ class StorageManager:
         часть остаётся в хранилище (её подчистит фоновый сборщик мусора) —
         ошибка всё равно пробрасывается.
         """
-        driver, lock = pool.get(account)
         password = crypto.new_password()
         payload = crypto.encrypt_cfb(chunk, password)
         driver_name = getattr(account, "driver", "") or ""
         started = time.monotonic()
-        try:
-            with lock:
-                remote_id = driver.store(payload)
-        except BaseException as exc:  # noqa: BLE001
-            duration_ms = int((time.monotonic() - started) * 1000)
-            if user_id is not None:
-                self._log_attempt(
-                    user_id, file_id, position, account_id or account.id,
-                    driver_name, "fail", attempt, str(exc), duration_ms,
-                )
-            raise
+        if self._worker_active() and user_id is not None:
+            # Транспорт через изолированный worker-процесс: он сохраняет уже
+            # зашифрованный payload (крипто-модель и пароль части остаются
+            # здесь). `lock`/`driver` в worker-ветке не используются.
+            try:
+                remote_id = str(self.chunk_worker.dispatch(
+                    OP_STORE_CHUNK,
+                    {
+                        "user_id": user_id,
+                        "account_id": account.id,
+                        "payload": payload,
+                        "password": self._worker_password(account.id, user_id),
+                    },
+                )["remote_id"])
+            except BaseException as exc:
+                duration_ms = int((time.monotonic() - started) * 1000)
+                if user_id is not None:
+                    self._log_attempt(
+                        user_id, file_id, position, account_id or account.id,
+                        driver_name, "fail", attempt, str(exc), duration_ms,
+                    )
+                raise
+        else:
+            driver, lock = pool.get(account)
+            try:
+                with lock:
+                    remote_id = driver.store(payload)
+            except BaseException as exc:
+                duration_ms = int((time.monotonic() - started) * 1000)
+                if user_id is not None:
+                    self._log_attempt(
+                        user_id, file_id, position, account_id or account.id,
+                        driver_name, "fail", attempt, str(exc), duration_ms,
+                    )
+                raise
         duration_ms = int((time.monotonic() - started) * 1000)
         try:
             with self.db.session() as session:
@@ -495,8 +586,7 @@ class StorageManager:
             # Часть уже записана во внешнее хранилище, а запись в БД не
             # удалась — компенсируем: пробуем удалить remote-часть.
             try:
-                with lock:
-                    driver.purge(remote_id)
+                self._purge_remote(account, remote_id, user_id)
             except Exception:  # noqa: BLE001
                 log.warning(
                     "Не удалось откатить remote-часть %s аккаунта id=%s "
@@ -615,7 +705,7 @@ class StorageManager:
         # Очередь для событийной (без busy-wait) координации: рабочие потоки
         # кладут (position, путь) или (position, исключение); генератор ждёт
         # результат нужной позиции через блокирующий get, а не опрос диска.
-        ready: "queue.Queue[tuple[int, Path | BaseException]]" = queue.Queue()
+        ready: queue.Queue[tuple[int, Path | BaseException]] = queue.Queue()
         try:
             # Разные аккаунты, задействованные в файле (для числа потоков).
             distinct_accounts = {n.account_id for n in nodes}
@@ -691,7 +781,7 @@ class StorageManager:
         user_id: int,
         tmp_dir: Path,
         pool_get,
-        ready: "queue.Queue",
+        ready: queue.Queue,
     ) -> int:
         """Скачать и расшифровать позицию в пронумерованный временный файл.
 
@@ -712,7 +802,7 @@ class StorageManager:
                     continue
                 try:
                     part_path = self._fetch_node_to_file(
-                        node, account, tmp_dir, pool_get
+                        node, account, tmp_dir, pool_get, user_id
                     )
                     ready.put((position, part_path))
                     return node.position
@@ -724,20 +814,36 @@ class StorageManager:
             raise StorageError(
                 f"Не удалось скачать часть {position}: {last_error}"
             ) from last_error
-        except BaseException as exc:  # noqa: BLE001
+        except BaseException as exc:
             ready.put((position, exc))
             raise
 
     def _fetch_node_to_file(
-        self, node: FileNode, account: Account, tmp_dir: Path, pool_get
+        self, node: FileNode, account: Account, tmp_dir: Path, pool_get,
+        user_id: int = 0,
     ) -> Path:
         """Скачать и расшифровать одну реплику части в временный файл.
 
-        Возвращает путь к готовому файлу части.
+        Возвращает путь к готовому файлу части. При активном worker-процессе
+        скачивание ciphertext выполняется через него (транспорт), расшифровка
+        — здесь (`_decrypt_node_password` + `decrypt_cfb`): крипто-модель и
+        ключ части остаются в основном процессе.
         """
-        driver, lock = pool_get.get(account)
-        with lock:
-            payload = driver.fetch(node.remote_id)
+        if self._worker_active() and user_id:
+            result = self.chunk_worker.dispatch(
+                OP_FETCH_CHUNK,
+                {
+                    "user_id": user_id,
+                    "account_id": account.id,
+                    "remote_id": node.remote_id,
+                    "password": self._worker_password(account.id, user_id),
+                },
+            )
+            payload = _to_bytes(result["data"])
+        else:
+            driver, lock = pool_get.get(account)
+            with lock:
+                payload = driver.fetch(node.remote_id)
         node_password = self._decrypt_node_password(node.password)
         data = crypto.decrypt_cfb(payload, node_password)
 
@@ -754,23 +860,40 @@ class StorageManager:
             raise StorageError(f"Файл не найден: id={file_id}")
 
         nodes = self.db.file_nodes(file_id, user_id)
-        connections: dict[int, StorageDriver] = {}
-        try:
+        if self._worker_active():
+            # Удаление частей через изолированный worker-процесс (по одному
+            # аккаунту на команду; worker сам строит драйвер с прокси).
             for node in nodes:
                 account = self.db.account(node.account_id, user_id)
                 if account is None:
                     continue
-                driver = connections.get(account.id)
-                if driver is None:
-                    driver = self._driver_factory(account).prepare()
-                    connections[account.id] = driver
-                driver.purge(node.remote_id)
-        finally:
-            for driver in connections.values():
-                try:
-                    driver.finish()
-                except Exception:  # noqa: BLE001
-                    pass
+                self.chunk_worker.dispatch(
+                    OP_PURGE_CHUNK,
+                    {
+                        "user_id": user_id,
+                        "account_id": account.id,
+                        "remote_id": node.remote_id,
+                        "password": self._worker_password(account.id, user_id),
+                    },
+                )
+        else:
+            connections: dict[int, StorageDriver] = {}
+            try:
+                for node in nodes:
+                    account = self.db.account(node.account_id, user_id)
+                    if account is None:
+                        continue
+                    driver = connections.get(account.id)
+                    if driver is None:
+                        driver = self._driver_factory(account).prepare()
+                        connections[account.id] = driver
+                    driver.purge(node.remote_id)
+            finally:
+                for driver in connections.values():
+                    try:
+                        driver.finish()
+                    except Exception:  # noqa: BLE001
+                        pass
 
         with self.db.session() as session:
             item = session.get(FileItem, file_id)

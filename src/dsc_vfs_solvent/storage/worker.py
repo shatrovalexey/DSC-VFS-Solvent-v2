@@ -1,21 +1,24 @@
-"""Изолированный worker-процесс для операций с частями файлов.
+"""Изолированный worker-процесс: транспорт операций с частями файлов.
 
-Заготовка (этап 1): worker выполняет физический обмен байтами с хранилищем
-для ОДНОЙ части — `store_chunk`, `fetch_chunk`, `purge_chunk`. Запускается
-как отдельный (`multiprocessing`) процесс со своим подключением к БД и своими
-настройками, поэтому внутри него безопасно применять прокси (nginx/SDK/
-перехват сокетов), не затрагивая основной процесс (БД/HTTP/SMTP).
+Worker выполняет ФиЗИЧЕСКИЙ обмен байтами с хранилищем для ОДНОЙ части —
+`store_chunk`, `fetch_chunk`, `purge_chunk`. Запускается как отдельный
+(`multiprocessing`) процесс со своим подключением к БД и своими настройками,
+поэтому внутри него безопасно применять прокси (nginx/SDK), не затрагивая
+основной процесс (БД/HTTP/SMTP).
 
-Разделение ответственности:
+Разделение ответственности (worker — чистый «транспорт»):
+* КРИПТО-МОДЕЛЬ остаётся в основном процессе (`StorageManager`): чанк
+  шифруется AES-256-CFB и пароль части (FileNode.password) генерируются там,
+  где строится репликация — реплики части разделяют ОДИН зашифрованный payload
+  и ОДИН пароль. Worker НЕ шифрует и НЕ расшифровывает части.
 * ВТОРИЧНЫЙ процесс (`ChunkWorker`) — «руки/транспорт»: читает Account из
   своей БД, строит драйвер с переданным (уже расшифрованным) паролем аккаунта,
-  кладёт/берёт байты части. Учёт (FileItem/FileNode), долговременный контекст
-  и мастер-ключ `user_key` — НЕ в worker.
+  сохраняет уже зашифрованный payload / отдаёт ciphertext / удаляет.
+  Учёт (FileItem/FileNode), шифрование, мастер-ключ `user_key` — НЕ в worker.
 * ОСНОВНОЙ процесс (`ChunkWorkerClient`) — управляет: расшифровывает пароль
   аккаунта ключом пользователя, отправляет команды по IPC
   (multiprocessing.Pipe), ждёт результат; при недоступности или ошибке worker —
-  фолбэк на inline-выполнение через переданный StorageManager (традиционный
-  путь, DSC-VFS работает без worker).
+  inline-фолбэк.
 
 На команду worker отвечает одним объектом-результатом; исключения worker
 сериализует как `{"error": "..."}`, чтобы основной процесс мог их корректно
@@ -32,7 +35,6 @@ from __future__ import annotations
 import multiprocessing as mp
 from collections.abc import Callable
 
-from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.settings import AppSettings
@@ -118,22 +120,30 @@ class ChunkWorker:
     # -- команды ---------------------------------------------------------
 
     def _store_chunk(self, user_id: int, msg: dict) -> dict:
-        """Зашифровать чанк и сохранить в аккаунт; вернуть remote_id."""
+        """Сохранить уже зашифрованную часть в аккаунт; вернуть remote_id.
+
+        Часть приходит в `payload` уже зашифрованной (AES-256-CFB) с паролем
+        из основного процесса — worker ничего не шифрует и не расшифровывает
+        (крипто-модель и репликация остаются в `StorageManager`).
+        """
         account = self.db.account(int(msg["account_id"]), user_id)
         if account is None:
             raise StorageError(f"аккаунт не найден: {msg['account_id']}")
-        chunk = _to_bytes(msg["chunk"])
-        password = crypto.new_password()
-        payload = crypto.encrypt_cfb(chunk, password)
+        payload = _to_bytes(msg["payload"])
         driver = self._driver(account, str(msg["password"]))
         try:
             remote_id = driver.prepare().store(payload)
         finally:
             driver.finish()
-        return {"remote_id": remote_id, "password": password}
+        return {"remote_id": remote_id}
 
     def _fetch_chunk(self, user_id: int, msg: dict) -> dict:
-        """Скачать и расшифровать часть; вернуть байты."""
+        """Скачать часть и вернуть ciphertext (НЕ расшифрованный).
+
+        Расшифровка выполняется в основном процессе (`StorageManager`
+        `_fetch_node_to_file`), чтобы worker оставался чистым транспортом и
+        не имел дела с ключами частей.
+        """
         account = self.db.account(int(msg["account_id"]), user_id)
         if account is None:
             raise StorageError(f"аккаунт не найден: {msg['account_id']}")
@@ -142,8 +152,7 @@ class ChunkWorker:
             payload = driver.prepare().fetch(str(msg["remote_id"]))
         finally:
             driver.finish()
-        data = crypto.decrypt_cfb(payload, str(msg["password"]))
-        return {"data": data}
+        return {"data": payload}
 
     def _purge_chunk(self, user_id: int, msg: dict) -> dict:
         """Удалить часть из хранилища; вернуть ok."""
@@ -189,6 +198,19 @@ class ChunkWorkerClient:
     @property
     def enabled(self) -> bool:
         return bool(self.settings.worker_enabled)
+
+    def healthy(self) -> bool:
+        """Жив ли worker-процесс и открыт ли канал.
+
+        Используется `StorageManager` для решения: маршрутизировать операцию
+        через worker или выполнить inline, если процесс недоступен.
+        """
+        return (
+            self.enabled
+            and self._process is not None
+            and self._process.is_alive()
+            and self._conn is not None
+        )
 
     def start(self) -> None:
         """Запустить worker-процесс (если включён и ещё не запущен)."""

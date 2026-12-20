@@ -347,6 +347,10 @@ def build_storage_manager(
         storage_timeouts=settings.storage_timeouts,
         op_retries=op_retries,
         retry_delay=retry_delay,
+        chunk_worker=app_state.chunk_worker,
+        account_password=(
+            lambda account_id, uid: service.decrypt_account_password(uid, account_id)
+        ) if service is not None else None,
     )
 
 
