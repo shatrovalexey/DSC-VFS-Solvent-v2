@@ -131,7 +131,13 @@ class StorageDriver(ABC):
         self.proxy_url = proxy_url or ""
 
     def prepare(self) -> Self:
-        """Установить соединение, повторив попытку до `max_attempts` раз."""
+        """Установить соединение, повторив попытку до `max_attempts` раз.
+
+        Пауза между попытками растёт линейно (`retry_delay * attempt`),
+        чтобы справляться с временными лимитами на частоту подключений
+        (например rate-limit Яндекса по IMAP) и не долбить сервер подряд.
+        При `retry_delay=0` задержки нет (совместимо с мгновенными тестами).
+        """
         last_error: Exception | None = None
         for attempt in range(1, self.max_attempts + 1):
             try:
@@ -149,7 +155,7 @@ class StorageDriver(ABC):
                 except Exception:  # noqa: BLE001
                     pass
                 if attempt < self.max_attempts and self.retry_delay:
-                    time.sleep(self.retry_delay)
+                    time.sleep(self.retry_delay * attempt)
         raise StorageError(
             f"Не удалось подключиться к {self.account.driver}: {last_error}"
         ) from last_error
@@ -168,8 +174,9 @@ class StorageDriver(ABC):
         `op` — вызываемый, соответствующий `_do_store/_do_fetch/_do_purge` для
         текущего (живого) соединения. При `StorageError` операция повторяется
         до `op_retries` раз: между попытками соединение перезапускается через
-        `_reconnect` и делается пауза `retry_delay`. Драйвер может переопределить
-        `_should_retry`, чтобы не повторять неустранимые ошибки (например 404).
+        `_reconnect` и делается растущая пауза `retry_delay * (попытка)`.
+        Драйвер может переопределить `_should_retry`, чтобы не повторять
+        неустранимые ошибки (например 404).
         """
         last_error: Exception | None = None
         for attempt in range(self.op_retries + 1):
@@ -185,7 +192,7 @@ class StorageDriver(ABC):
                     break
                 self._reconnect()
                 if self.retry_delay:
-                    time.sleep(self.retry_delay)
+                    time.sleep(self.retry_delay * (attempt + 1))
         # Цикл гарантирует, что до этих строк доходят только при наличии
         # пойманного StorageError (успешная итерация завершается `return op()`).
         assert isinstance(last_error, StorageError)

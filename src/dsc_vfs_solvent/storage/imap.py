@@ -29,19 +29,32 @@ class IMAPDriver(StorageDriver):
             pass
 
     def _connect(self) -> None:
+        self.connection = None
         try:
-            self.connection = imaplib.IMAP4_SSL(
+            conn = imaplib.IMAP4_SSL(
                 host=self.account.host,
                 port=self.account.port or 993,
             )
-            self._set_sock_timeout(self.timeout_connect or 60)
-            self.connection.login(self.account.login, self.password)
-            mailbox = self.mailbox
+            self.connection = conn
             try:
-                self.connection.create(mailbox)
-            except imaplib.IMAP4.error:
-                pass
-            self.connection.select(mailbox)
+                self._set_sock_timeout(self.timeout_connect or 60)
+                conn.login(self.account.login, self.password)
+                mailbox = self.mailbox
+                try:
+                    conn.create(mailbox)
+                except imaplib.IMAP4.error:
+                    pass
+                conn.select(mailbox)
+            except BaseException:
+                # Неудачный логин/select не должен оставлять полу-открытое
+                # соединение (это и «утечка» на сервере, и лишний слот под
+                # rate-limit Яндекса при повторных входах).
+                self.connection = None
+                try:
+                    conn.shutdown()
+                except (imaplib.IMAP4.error, OSError):
+                    pass
+                raise
         except (imaplib.IMAP4.error, OSError) as exc:
             raise StorageError(f"IMAP: не удалось подключиться: {exc}") from exc
 

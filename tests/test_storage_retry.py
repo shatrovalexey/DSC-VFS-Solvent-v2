@@ -115,6 +115,37 @@ def test_retry_delay_applied_between_attempts():
         assert slep.call_count >= 1
 
 
+def test_connect_backoff_grows_with_attempt():
+    """Пауза между попытками подключения растёт: retry_delay * attempt."""
+    d = _ConcreteDriver(
+        account=Account(user_id=1, driver="t", host="h", port=0, login="u"),
+        password="", chunk_size=1024, max_attempts=3, retry_delay=0.5,
+    )
+    d.fail_connect(times=3)
+    with (
+        mock.patch("dsc_vfs_solvent.storage.base.time.sleep") as slep,
+        pytest.raises(StorageError),
+    ):
+        d.prepare()
+    # 3 попытки, 2 паузы: 0.5*1, 0.5*2.
+    args = [c.args[0] for c in slep.call_args_list]
+    assert args == [0.5, 1.0]
+
+
+def test_retry_backoff_grows_with_attempt():
+    """Пауза между операционными повторами растёт: retry_delay * (попытка)."""
+    d = _driver(op_retries=2, retry_delay=0.5)
+    d.fail_store(times=3)  # исходная + 2 повтора всегда падают
+    with (
+        mock.patch("dsc_vfs_solvent.storage.base.time.sleep") as slep,
+        pytest.raises(StorageError),
+    ):
+        d.store(b"x")
+    # Повторов 2 (attempt+1 =1,2): паузы 0.5, 1.0.
+    args = [c.args[0] for c in slep.call_args_list]
+    assert args == [0.5, 1.0]
+
+
 def test_connect_retries_with_delay():
     d = _ConcreteDriver(
         account=Account(user_id=1, driver="t", host="h", port=0, login="u"),

@@ -338,6 +338,39 @@ def test_imap_store_bad_status_raises(driver_imap):
         driver_imap.store(b"data")
 
 
+def test_imap_connect_closes_socket_on_login_failure(monkeypatch):
+    """При неудачном login соединение не оставляется полу-открытым (нет утечки).
+
+    `_connect` должен вызвать shutdown() и сбросить self.connection, чтобы
+    повторный вход не накапливал висящие IMAP-соединения.
+    """
+    import imaplib as imaplib_mod
+
+    drv = make_driver(IMAPDriver)
+
+    class _FailingConn:
+        login_called = 0
+        sock = None
+
+        def __init__(self, *a, **kw):
+            pass
+
+        def login(self, *a):
+            _FailingConn.login_called += 1
+            raise imaplib_mod.IMAP4.error("AUTHENTICATIONFAILED")
+
+        def shutdown(self):
+            _FailingConn.shutdown_calls = getattr(_FailingConn, "shutdown_calls", 0) + 1
+
+    fake = _FailingConn()
+    monkeypatch.setattr(imaplib_mod, "IMAP4_SSL", lambda *a, **kw: fake)
+
+    with pytest.raises(StorageError, match="IMAP"):
+        drv.prepare()
+    assert drv.connection is None
+    assert _FailingConn.shutdown_calls >= 1
+
+
 # ---------------------------------------------------------------------------
 # S3
 # ---------------------------------------------------------------------------

@@ -128,51 +128,49 @@ def test_live_store_fetch_purge(driver):
 
 
 def test_live_imap_store_fetch_purge():
-    """Реальная передача store → fetch → purge через IMAP (Яндекс)."""
+    """Реальная передача store → fetch → purge через IMAP (Яндекс).
+
+    Всё выполняется на ОДНОМ подключении (как и в проде через DriverCache):
+    один логин, без утечек соединений. Это не провоцирует rate-limit Яндекса
+    из-за частых входов.
+    """
     creds = _CREDS.get("imap")
     if not creds:
         pytest.skip("нет параметров подключения для 'imap' "
                     "(нужен tests/credentials.json)")
 
     data = _random_bytes("imap")
-
-    drv = _build("imap", creds)
-    uid = drv.prepare().store(data)
-    assert uid, "imap: store вернул пустой uid"
-
+    drv = _build("imap", creds).prepare()  # единственный LOGIN
     try:
-        got = _build("imap", creds).prepare().fetch(uid)
+        uid = drv.store(data)
+        assert uid, "imap: store вернул пустой uid"
+
+        got = drv.fetch(uid)  # то же соединение
         assert hashlib.sha256(got).digest() == hashlib.sha256(data).digest(), (
             "imap: данные не совпали после fetch"
         )
         assert got == data, "imap: содержимое не совпало"
 
-        # purge
         assert drv.purge(uid) is True, "imap: purge вернул не True"
 
-        # подтверждение удаления: uid больше не существует в папке
-        assert not _imap_uid_exists(creds, uid), (
+        # подтверждение удаления на том же соединении (без нового логина)
+        assert not _imap_uid_exists_on(drv.connection, creds, uid), (
             f"imap: uid {uid} всё ещё существует после purge"
         )
     finally:
         drv.finish()
 
 
-def _imap_uid_exists(creds: dict, uid: str) -> bool:
-    """Проверить напрямую (не через драйвер), есть ли письмо с uid в папке."""
-    conn = imaplib.IMAP4_SSL(creds["host"], creds.get("port", 993))
-    try:
-        conn.login(creds["login"], creds["password"])
-        path = creds.get("path", "_vfs")
-        status, _ = conn.select(path)
-        if status != "OK":
-            return False
-        status, data = conn.uid("SEARCH", "ALL")
-        if status != "OK":
-            return False
-        return uid.encode() in data[0].split()
-    finally:
-        try:
-            conn.logout()
-        except (imaplib.IMAP4.error, OSError):
-            pass
+def _imap_uid_exists_on(conn: imaplib.IMAP4_SSL, creds: dict, uid: str) -> bool:
+    """Есть ли письмо с uid в папке (на УЖЕ авторизованном соединении).
+
+    Использует переданное соединение драйвера — новый логин не выполняется.
+    """
+    path = creds.get("path", "_vfs")
+    status, _ = conn.select(path)
+    if status != "OK":
+        return False
+    status, data = conn.uid("SEARCH", "ALL")
+    if status != "OK":
+        return False
+    return uid.encode() in data[0].split()
