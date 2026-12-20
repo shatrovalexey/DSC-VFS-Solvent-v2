@@ -207,17 +207,6 @@ class Database:
                 )
             )
 
-    def _update_user(self, user_id: int, **fields) -> User | None:
-        """Обновить поля пользователя и вернуть свежий объект."""
-        with self.session() as s:
-            user = s.get(User, user_id)
-            if user is None:
-                return None
-            for field, value in fields.items():
-                setattr(user, field, value)
-            s.flush()
-        return self.get(User, user_id)
-
     # -- Пользователи -----------------------------------------------------
 
     def get_user_by_username(self, username: str) -> User | None:
@@ -325,16 +314,6 @@ class Database:
                 )
             )
             s.delete(user)
-
-    def set_user_password_hash(
-        self, user_id: int, password_hash: str
-    ) -> User | None:
-        """Обновить проверочную метку пароля пользователя."""
-        return self._update_user(user_id, password_hash=password_hash)
-
-    def set_user_key_cipher(self, user_id: int, key_cipher: str) -> User | None:
-        """Обновить обёрнутый ключ пользователя."""
-        return self._update_user(user_id, key_cipher=key_cipher)
 
     def count_users(self) -> int:
         """Количество пользователей (для назначения первого администратора)."""

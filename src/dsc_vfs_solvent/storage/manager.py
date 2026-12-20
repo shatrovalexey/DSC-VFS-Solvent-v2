@@ -181,14 +181,6 @@ class StorageManager:
         except Exception:  # noqa: BLE001
             return stored
 
-    def _driver(self, account: Account) -> StorageDriver:
-        password = self._account_password(account)
-        return build_driver(
-            account=account, password=password, chunk_size=self.chunk_size,
-            storage_timeouts=self.storage_timeouts,
-            op_retries=self.op_retries, retry_delay=self.retry_delay,
-        )
-
     def _enabled_accounts(self, user_id: int) -> list[Account]:
         accounts = [
             a for a in self.db.list_accounts(user_id) if a.enabled

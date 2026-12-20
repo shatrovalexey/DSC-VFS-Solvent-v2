@@ -1,4 +1,4 @@
-"""Драйвер FTP-хранилища.
+"""Драйвер FTP-хранилища и общая база для FTP/FTPS.
 
 Исправлена работа с бинарными данными: вместо io.StringIO (как в старой
 версии) используется io.BytesIO, что корректно для произвольных байтов.
@@ -12,14 +12,15 @@ import io
 from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
 
 
-class _STOUFTP(ftplib.FTP):
-    """FTP-клиент, запоминающий первичный ответ команды STOU.
+class _STOUParseMixin:
+    """Общий парсинг первичного ответа команды STOU.
 
     vsftpd (и некоторые другие серверы) при STOU отдают имя созданного файла
     в первичном ответе пересылки (например '150 FILE: STOU.9'), а не в
     финальном '226 Transfer complete.'. `ftplib` парсит первичный ответ в
-    `ntransfercmd`, поэтому подкласс перехватывает `getresp` и сохраняет
-    последнюю строку, из которой потом извлекается имя файла.
+    `ntransfercmd`, поэтому этот миксин перехватывает `getresp` и сохраняет
+    последнюю строку, из которой потом извлекается имя файла. Используется
+    совместно с `ftplib.FTP`/`ftplib.FTP_TLS`.
     """
 
     def __init__(self, conn: ftplib.FTP) -> None:
@@ -27,7 +28,6 @@ class _STOUFTP(ftplib.FTP):
         # атрибуты/состояние сокета, чтобы все методы FTP работали поверх него.
         self.__dict__.update(conn.__dict__)
         self.last_primary: str = ""
-        # Поле сокета управления (conn.sock) и файл ответов уже установлены.
 
     def getresp(self) -> str:
         """Перехват ответа: сохраняем строки, содержащие имя файла (150)."""
@@ -41,13 +41,38 @@ class _STOUFTP(ftplib.FTP):
         """Имя файла из первичного ответа STOU или пустая строка."""
         if not self.last_primary:
             return ""
-        return self.last_primary.split(":")[-1].strip().split()[-1] if ":" in self.last_primary else self.last_primary.split()[-1]
+        if ":" in self.last_primary:
+            return self.last_primary.split(":")[-1].strip().split()[-1]
+        return self.last_primary.split()[-1]
 
 
-class FTPDriver(StorageDriver):
+class _STOUFTP(_STOUParseMixin, ftplib.FTP):
+    """FTP-клиент, запоминающий первичный ответ команды STOU."""
+
+
+class _STOUFTPS(_STOUParseMixin, ftplib.FTP_TLS):
+    """FTPS-клиент, запоминающий первичный ответ команды STOU."""
+
+
+class _FTPBaseDriver(StorageDriver):
+    """База для FTP и FTPS (explicit TLS).
+
+    Различия между драйверами выносятся в атрибуты класса:
+    `_driver_cls` (класс соединения ftplib), `_stou_cls` (клиент STOU),
+    `_label` (префикс в сообщениях ошибок). FTPS дополнительно переопределяет
+    `_prot_data`, включая защиту канала данных.
+    """
+
+    _driver_cls: type[ftplib.FTP] = ftplib.FTP
+    _stou_cls: type[_STOUParseMixin] = _STOUFTP
+    _label = "FTP"
+
+    def _prot_data(self) -> None:
+        """Включить защиту канала данных (no-op для FTP, PROT P для FTPS)."""
+
     def _connect(self) -> None:
         try:
-            self.connection = ftplib.FTP()
+            self.connection = self._driver_cls()
             self.connection.connect(
                 host=self.account.host,
                 port=self.account.port or 21,
@@ -57,6 +82,7 @@ class FTPDriver(StorageDriver):
                 user=self.account.login,
                 passwd=self.password,
             )
+            self._prot_data()
             target = self.account.path or DEFAULT_ACCOUNT_PATH
             try:
                 self.connection.mkd(target)
@@ -64,7 +90,9 @@ class FTPDriver(StorageDriver):
                 pass
             self.connection.cwd(target)
         except ftplib.all_errors as exc:
-            raise StorageError(f"FTP: не удалось подключиться: {exc}") from exc
+            raise StorageError(
+                f"{self._label}: не удалось подключиться: {exc}"
+            ) from exc
 
     def _is_connected(self) -> bool:
         """Проверить управляющее соединение командой NOOP."""
@@ -87,19 +115,22 @@ class FTPDriver(StorageDriver):
             # STOU — сохранить с уникальным именем. Имя файла сервер отдаёт в
             # ПЕРВИЧНОМ ответе пересылки (например '150 FILE: STOU.9'), в то
             # время как финальный ответ (226 Transfer complete.) имени не
-            # содержит. Поэтому имя берём из 150-строки (через ftplib, который
-            # парсит первичный ответ в ntransfercmd) — используем подкласс,
+            # содержит. Поэтому имя берём из 150-строки через подкласс,
             # сохраняющий последний первичный ответ.
-            connection = _STOUFTP(self.connection)
+            connection = self._stou_cls(self.connection)
             fh.seek(0)
             connection.storbinary("STOU", fh, blocksize=self.chunk_size)
             fh.close()
             name = connection.last_stou_name
             if not name:
-                raise StorageError("FTP: сервер не вернул имя файла по STOU")
+                raise StorageError(
+                    f"{self._label}: сервер не вернул имя файла по STOU"
+                )
             return name
         except ftplib.all_errors as exc:
-            raise StorageError(f"FTP: ошибка сохранения: {exc}") from exc
+            raise StorageError(
+                f"{self._label}: ошибка сохранения: {exc}"
+            ) from exc
 
     def _do_fetch(self, remote_id: str) -> bytes:
         try:
@@ -110,7 +141,7 @@ class FTPDriver(StorageDriver):
             )
             return fh.getvalue()
         except ftplib.all_errors as exc:
-            raise StorageError(f"FTP: ошибка чтения: {exc}") from exc
+            raise StorageError(f"{self._label}: ошибка чтения: {exc}") from exc
 
     def _do_purge(self, remote_id: str) -> bool:
         try:
@@ -118,10 +149,20 @@ class FTPDriver(StorageDriver):
             self.connection.delete(remote_id)
             return True
         except ftplib.all_errors as exc:
-            raise StorageError(f"FTP: ошибка удаления: {exc}") from exc
+            raise StorageError(
+                f"{self._label}: ошибка удаления: {exc}"
+            ) from exc
 
     def finish(self) -> None:
         try:
             self.connection.quit()
         except ftplib.all_errors:
             pass
+
+
+class FTPDriver(_FTPBaseDriver):
+    """Драйвер FTPS-хранилища (explicit TLS поверх FTP)."""
+
+    _driver_cls = ftplib.FTP
+    _stou_cls = _STOUFTP
+    _label = "FTP"

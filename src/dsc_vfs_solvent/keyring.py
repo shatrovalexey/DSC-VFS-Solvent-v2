@@ -74,6 +74,3 @@ class UserKeyStore:
     def drop(self, user_id: int) -> None:
         """Забыть ключ пользователя (например, при выходе)."""
         self._keys.pop(user_id, None)
-
-    def clear(self) -> None:
-        self._keys.clear()

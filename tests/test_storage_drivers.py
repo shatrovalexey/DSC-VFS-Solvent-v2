@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import binascii
 import email
+import hashlib
 import io
 import urllib.error
 from types import SimpleNamespace
@@ -26,6 +27,7 @@ from dsc_vfs_solvent.storage.base import StorageError
 from dsc_vfs_solvent.storage.ftp import _STOUFTP, FTPDriver
 from dsc_vfs_solvent.storage.ftps import _STOUFTPS, FTPSDriver
 from dsc_vfs_solvent.storage.imap import IMAPDriver
+from dsc_vfs_solvent.storage.s3 import S3Driver
 from dsc_vfs_solvent.storage.sftp import SFTPDriver
 from dsc_vfs_solvent.storage.webdav import WebDAVDriver
 
@@ -335,8 +337,55 @@ def test_imap_store_bad_status_raises(driver_imap):
 
 
 # ---------------------------------------------------------------------------
+# S3
+# ---------------------------------------------------------------------------
+
+
+def _stub_s3_open_url(driver: S3Driver, monkeypatch, responses: list) -> mock.Mock:
+    """Подменить `open_url` (общий хелпер HTTP-драйверов) набором ответов."""
+    opener = mock.Mock()
+    opener.open.side_effect = responses
+    monkeypatch.setattr(driver, "_open", opener.open)
+    return opener
+
+
+def test_s3_store_returns_sha256(driver_s3, monkeypatch):
+    _stub_s3_open_url(driver_s3, monkeypatch, [_FakeHTTPResponse()])
+    rid = driver_s3.store(b"hello")
+    assert rid == hashlib.sha256(b"hello").hexdigest()
+    # PUT (store) и HEAD (connect-проверка) — соединение не подключаем.
+    assert driver_s3._open.call_count == 1
+
+
+def test_s3_fetch_returns_bytes(driver_s3, monkeypatch):
+    payload = b"\x00\x01\x02\xffbinary"
+    _stub_s3_open_url(driver_s3, monkeypatch, [_FakeHTTPResponse(payload)])
+    assert driver_s3.fetch("somekey") == payload
+
+
+def test_s3_purge_404_is_ok(driver_s3, monkeypatch):
+    err = urllib.error.HTTPError("url", 404, "nope", {}, io.BytesIO(b""))
+    _stub_s3_open_url(driver_s3, monkeypatch, [err])
+    assert driver_s3.purge("missing") is True
+
+
+def test_s3_store_http_error_raises(driver_s3, monkeypatch):
+    err = urllib.error.HTTPError("url", 500, "boom", {}, io.BytesIO(b""))
+    _stub_s3_open_url(driver_s3, monkeypatch, [err])
+    with pytest.raises(StorageError, match="S3"):
+        driver_s3.store(b"data")
+
+
+# ---------------------------------------------------------------------------
 # Фикстуры
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def driver_s3():
+    drv = make_driver(S3Driver)
+    drv.connection = None  # HTTP без состояния, соединений нет
+    return drv
 
 
 @pytest.fixture

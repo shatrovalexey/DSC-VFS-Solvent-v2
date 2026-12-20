@@ -181,12 +181,6 @@ def _skip_bytes(sock: socket.socket, n: int) -> None:
 
 
 __all__ = [
-    "host_in_exempt",
-    "is_private",
     "should_proxy",
     "socks5_connect",
 ]
-
-# Алиасы для внешнего использования (съёмность RF).
-is_private = _is_private
-host_in_exempt = _host_in_exempt

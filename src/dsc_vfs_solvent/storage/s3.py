@@ -27,7 +27,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import (StorageDriver, StorageError,
+                                          http_endpoint, http_error, open_url)
 
 # Регион по умолчанию, если его невозможно вывести из endpoint.
 DEFAULT_REGION = "us-east-1"
@@ -56,15 +57,7 @@ class S3Driver(StorageDriver):
         return DEFAULT_REGION
 
     def _endpoint(self) -> str:
-        host = self.account.host.strip()
-        # Схема выбирается по порту: 443/0 — HTTPS (публичные S3-endpoint'ы),
-        # любой другой порт — HTTP (локальные/самостоятельные серверы).
-        port = self.account.port or 443
-        scheme = "https" if port == 443 else "http"
-        netloc = host
-        if (scheme == "https" and port != 443) or (scheme == "http" and port != 80):
-            netloc = f"{host}:{port}"
-        return f"{scheme}://{netloc}"
+        return http_endpoint(self.account.host, self.account.port)
 
     def _object_url(self, key: str) -> str:
         """URL объекта в path-стиле: /bucket/key."""
@@ -169,24 +162,19 @@ class S3Driver(StorageDriver):
             request.add_header("Content-Type", content_type)
         request.add_header("Authorization", authorization)
 
-def _open(
-    self, request: urllib.request.Request, timeout: int | None = None
-) -> urllib.request.Response:
-    if self.proxy_url:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": self.proxy_url,
-                                         "https": self.proxy_url})
+    # -- Операции -------------------------------------------------------
+
+    def _open(
+        self, request: urllib.request.Request, timeout: int | None = None
+    ) -> urllib.request.Response:
+        return open_url(
+            request,
+            timeout=(timeout if timeout is not None else (self.timeout_op or 60)),
+            proxy_url=self.proxy_url,
         )
-        return opener.open(request, timeout=(timeout if timeout is not None else (self.timeout_op or 60)))
-    return urllib.request.urlopen(request, timeout=(timeout if timeout is not None else (self.timeout_op or 60)))
 
     def _error(self, prefix: str, exc: Exception) -> StorageError:
-        status = ""
-        if isinstance(exc, urllib.error.HTTPError):
-            status = f" (HTTP {exc.code})"
-        return StorageError(f"S3: {prefix}: {exc}{status}")
-
-    # -- Операции -------------------------------------------------------
+        return http_error("S3", prefix, exc)
 
     def _do_store(self, message: bytes) -> str:
         key = hashlib.sha256(message).hexdigest()

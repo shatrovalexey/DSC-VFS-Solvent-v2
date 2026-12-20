@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import smbclient
 
-from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import (DEFAULT_ACCOUNT_PATH, StorageDriver,
+                                          StorageError, new_blob_remote_id)
 
 # Порт SMB по умолчанию.
 DEFAULT_SMB_PORT = 445
@@ -110,14 +111,9 @@ class SMBDriver(StorageDriver):
 
     def _new_remote_id(self) -> str:
         """Сгенерировать уникальное имя файла на шаре."""
-        import secrets
-
-        while True:
-            candidate = f"dsc_{secrets.token_hex(16)}.blob"
-            try:
-                smbclient.stat(self._resource_url(DEFAULT_ACCOUNT_PATH, candidate))
-            except Exception:  # noqa: BLE001
-                return candidate
+        return new_blob_remote_id(
+            lambda name: smbclient.stat(self._resource_url(DEFAULT_ACCOUNT_PATH, name))
+        )
 
 
 __all__ = ["SMBDriver"]

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import secrets
 import time
+import urllib.error
+import urllib.request
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Self
 
 from dsc_vfs_solvent.log import get_logger
@@ -16,6 +20,69 @@ log = get_logger(__name__)
 # (для FTP/FTPS/SFTP/IMAP/WebDAV). Не используется драйверами, где `path`
 # имеет другое значение (S3 — имя бакета, VK — group_id).
 DEFAULT_ACCOUNT_PATH = "_vfs"
+
+
+# -- Общие хелперы HTTP-драйверов (S3 / WebDAV / VK) -------------------
+
+
+def http_endpoint(host: str, port: int | None) -> str:
+    """Собрать endpoint `scheme://host[:port]` по типовому порту.
+
+    Схема выбирается по порту: 443/0 — HTTPS (публичные серверы), любой
+    другой порт — HTTP (локальные/самостоятельные). Порт добавляется в
+    netloc, только если он нестандартный для выбранной схемы.
+    """
+    port = port or 443
+    scheme = "https" if port == 443 else "http"
+    netloc = host
+    if (scheme == "https" and port != 443) or (scheme == "http" and port != 80):
+        netloc = f"{host}:{port}"
+    return f"{scheme}://{netloc}"
+
+
+def open_url(
+    request: urllib.request.Request,
+    timeout: int | None = None,
+    proxy_url: str = "",
+):
+    """Открыть HTTP-запрос, при необходимости через nginx-прокси.
+
+    Общая реализация для HTTP-драйверов: при заданном `proxy_url` запрос
+    направляется через ProxyHandler, иначе — напрямую (`urlopen`).
+    """
+    if proxy_url:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
+        )
+        return opener.open(request, timeout=timeout)
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def http_error(label: str, prefix: str, exc: Exception) -> StorageError:
+    """Собрать StorageError с кодом HTTP-ответа, если он есть.
+
+    Единый формат сообщений об ошибке для HTTP-драйверов
+    (`<label>: <prefix>: <exc> (HTTP <code>)`).
+    """
+    status = ""
+    if isinstance(exc, urllib.error.HTTPError):
+        status = f" (HTTP {exc.code})"
+    return StorageError(f"{label}: {prefix}: {exc}{status}")
+
+
+def new_blob_remote_id(stat: Callable[[str], object]) -> str:
+    """Сгенерировать уникальное имя `dsc_<hex>.blob` для части файла.
+
+    `stat` — вызываемая, проверяющая наличие имени в хранилище
+    (например, `self.connection.stat` у SFTP или `smbclient.stat` у SMB).
+    Если имя свободно, `stat` бросает исключение — тогда имя возвращается.
+    """
+    while True:
+        candidate = f"dsc_{secrets.token_hex(16)}.blob"
+        try:
+            stat(candidate)
+        except Exception:  # noqa: BLE001
+            return candidate
 
 
 class StorageError(RuntimeError):
@@ -119,9 +186,10 @@ class StorageDriver(ABC):
                 self._reconnect()
                 if self.retry_delay:
                     time.sleep(self.retry_delay)
-        if isinstance(last_error, StorageError):
-            raise last_error
-        raise StorageError(f"Операция с {self.account.driver} не удалась: {last_error}")
+        # Цикл гарантирует, что до этих строк доходят только при наличии
+        # пойманного StorageError (успешная итерация завершается `return op()`).
+        assert isinstance(last_error, StorageError)
+        raise last_error
 
     def _should_retry(self, error: StorageError) -> bool:
         """Определить, стоит ли повторять операцию при данной ошибке.

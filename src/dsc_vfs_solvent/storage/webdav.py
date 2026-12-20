@@ -13,32 +13,32 @@ HTTPS с HTTP Basic Auth, методы WebDAV/HTTP: PUT (сохранение), 
 from __future__ import annotations
 
 import base64
-import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
-from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import (
+    DEFAULT_ACCOUNT_PATH,
+    StorageDriver,
+    StorageError,
+    http_endpoint,
+    http_error,
+)
 
 
 class WebDAVDriver(StorageDriver):
     """Драйвер хранения частей на WebDAV-сервере."""
 
     def _build_url(self, remote_id: str | None = None) -> str:
-        # Схема выбирается по порту: 443/0 — HTTPS (публичные WebDAV-серверы),
-        # любой другой порт — HTTP (локальные/самостоятельные серверы).
-        port = self.account.port or 443
-        scheme = "https" if port == 443 else "http"
-        netloc = self.account.host
-        if (scheme == "https" and port != 443) or (scheme == "http" and port != 80):
-            netloc = f"{self.account.host}:{port}"
+        endpoint = http_endpoint(self.account.host, self.account.port)
         base = (self.account.path or DEFAULT_ACCOUNT_PATH).strip().rstrip("/") or DEFAULT_ACCOUNT_PATH
         encoded_base = "/".join(
             urllib.parse.quote(part) for part in base.split("/") if part
         )
         if remote_id is None:
-            return f"{scheme}://{netloc}/{encoded_base}"
-        return f"{scheme}://{netloc}/{encoded_base}/{remote_id}"
+            return f"{endpoint}/{encoded_base}"
+        return f"{endpoint}/{encoded_base}/{remote_id}"
 
     def _opener(self) -> urllib.request.OpenerDirector:
         username = self.account.login or ""
@@ -57,10 +57,7 @@ class WebDAVDriver(StorageDriver):
         return opener
 
     def _error(self, prefix: str, exc: Exception) -> StorageError:
-        status = ""
-        if isinstance(exc, urllib.error.HTTPError):
-            status = f" (HTTP {exc.code})"
-        return StorageError(f"WebDAV: {prefix}: {exc}{status}")
+        return http_error("WebDAV", prefix, exc)
 
     def _connect(self) -> None:
         try:

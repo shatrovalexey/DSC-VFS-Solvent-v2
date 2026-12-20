@@ -36,20 +36,10 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import StorageDriver, StorageError, open_url
 
 VK_API = "https://api.vk.com/method"
 VK_VERSION = "5.131"
-
-
-def _urlopen(request, timeout, proxy_url: str = ""):
-    """Открыть HTTP-запрос (через nginx-прокси, если задан)."""
-    if proxy_url:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
-        )
-        return opener.open(request, timeout=timeout)
-    return urllib.request.urlopen(request, timeout=timeout)
 
 
 class VKDriver(StorageDriver):
@@ -73,7 +63,7 @@ class VKDriver(StorageDriver):
         request = urllib.request.Request(url, data=data, method="POST")
         request.add_header("Content-Type", "application/x-www-form-urlencoded")
         try:
-            with _urlopen(request, timeout=(self.timeout_op or 60), proxy_url=self.proxy_url) as resp:
+            with open_url(request, timeout=(self.timeout_op or 60), proxy_url=self.proxy_url) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise StorageError(f"VK: запрос {method}: {exc}") from exc
@@ -120,7 +110,7 @@ class VKDriver(StorageDriver):
         request = urllib.request.Request(upload_url, data=bytes(body), method="POST")
         request.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
         try:
-            with _urlopen(request, timeout=(self.timeout_op or 120), proxy_url=self.proxy_url) as resp:
+            with open_url(request, timeout=(self.timeout_op or 120), proxy_url=self.proxy_url) as resp:
                 result = json.loads(resp.read().decode("utf-8"))
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise StorageError(f"VK: загрузка файла: {exc}") from exc
@@ -152,7 +142,7 @@ class VKDriver(StorageDriver):
             raise StorageError(f"VK: не удалось получить ссылку на документ {remote_id}")
         request = urllib.request.Request(url, method="GET")
         try:
-            with _urlopen(request, timeout=(self.timeout_op or 120), proxy_url=self.proxy_url) as r:
+            with open_url(request, timeout=(self.timeout_op or 120), proxy_url=self.proxy_url) as r:
                 return r.read()
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise StorageError(f"VK: чтение документа: {exc}") from exc

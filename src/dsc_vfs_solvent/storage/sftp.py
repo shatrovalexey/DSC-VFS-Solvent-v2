@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import paramiko
 
-from dsc_vfs_solvent.storage.base import DEFAULT_ACCOUNT_PATH, StorageDriver, StorageError
+from dsc_vfs_solvent.storage.base import (DEFAULT_ACCOUNT_PATH, StorageDriver,
+                                          StorageError, new_blob_remote_id)
 
 
 class SFTPDriver(StorageDriver):
@@ -96,11 +97,4 @@ class SFTPDriver(StorageDriver):
 
     def _new_remote_id(self) -> str:
         """Сгенерировать уникальное имя файла на сервере."""
-        import secrets
-
-        while True:
-            candidate = f"dsc_{secrets.token_hex(16)}.blob"
-            try:
-                self.connection.stat(candidate)
-            except OSError:
-                return candidate
+        return new_blob_remote_id(self.connection.stat)
