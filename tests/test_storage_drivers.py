@@ -338,6 +338,18 @@ def test_imap_store_bad_status_raises(driver_imap):
         driver_imap.store(b"data")
 
 
+def test_imap_fetch_missing_raises_storage_error(driver_imap):
+    """Fetch несуществующего письма даёт понятный StorageError, а не TypeError.
+
+    imaplib при отсутствии письма возвращает ("OK", [None]) — раньше это
+    падало в `data[0][1]` с TypeError, что маскировало ошибку хранилища.
+    """
+    conn = driver_imap.connection
+    conn.uid.return_value = ("OK", [None])
+    with pytest.raises(StorageError, match="не найдено"):
+        driver_imap.fetch("9999")
+
+
 def test_imap_connect_closes_socket_on_login_failure(monkeypatch):
     """При неудачном login соединение не оставляется полу-открытым (нет утечки).
 

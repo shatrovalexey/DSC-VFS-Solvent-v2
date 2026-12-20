@@ -93,6 +93,12 @@ class IMAPDriver(StorageDriver):
             status, data = self.connection.uid("FETCH", remote_id, "(RFC822)")
             if status != "OK":
                 raise StorageError(f"IMAP: FETCH вернул {status!r}")
+            # Если письмо не найдено (уже удалено/не существует), imaplib
+            # возвращает OK с пустым списком ([None]). Такое же падение из
+            # `data[0][1]` выглядело бы как TypeError/IndexError, а не как
+            # понятная ошибка хранилища.
+            if not data or not isinstance(data[0], (tuple, list)) or len(data[0]) < 2:
+                raise StorageError(f"IMAP: письмо {remote_id} не найдено")
             msg = email.message_from_bytes(data[0][1])
             hex_data = msg.get_payload().rstrip()
             return binascii.a2b_hex(hex_data)
