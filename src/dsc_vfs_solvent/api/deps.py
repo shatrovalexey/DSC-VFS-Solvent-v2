@@ -22,7 +22,6 @@ from dsc_vfs_solvent.settings import AppSettings
 from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
 from dsc_vfs_solvent.storage.factory import build_driver
 from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
-from dsc_vfs_solvent.storage.proxy_transport import ProxyTransport
 from dsc_vfs_solvent.storage.worker import ChunkWorkerClient
 
 _bearer = HTTPBearer(auto_error=False)
@@ -264,7 +263,6 @@ def _make_driver_factory(
     кэш драйверов не знают о ключах — изоляция слоя БД от хранилищ.
     """
     op_retries, retry_delay = _retry_params(settings)
-    proxy_url = settings.proxy_nginx_url
     service = _get_keyring_service()
 
     def factory(account: Account) -> StorageDriver:
@@ -278,7 +276,7 @@ def _make_driver_factory(
                 )
         return build_driver(
             account, password, settings.chunk_size, settings.storage_timeouts,
-            op_retries=op_retries, retry_delay=retry_delay, proxy_url=proxy_url,
+            op_retries=op_retries, retry_delay=retry_delay,
         )
 
     return factory
@@ -296,13 +294,12 @@ def _make_public_driver_factory(
     """
 
     op_retries, retry_delay = _retry_params(settings)
-    proxy_url = settings.proxy_nginx_url
 
     def factory(account: Account) -> StorageDriver:
         password = passwords.get(account.id, "")
         return build_driver(
             account, password, settings.chunk_size, settings.storage_timeouts,
-            op_retries=op_retries, retry_delay=retry_delay, proxy_url=proxy_url,
+            op_retries=op_retries, retry_delay=retry_delay,
         )
 
     return factory
@@ -458,8 +455,6 @@ class _AppState:
         self.db: Database | None = None
         # Кэш драйверов хранилищ, раздельный по пользователю (по user_id).
         self.driver_caches: dict[int, DriverCache] = {}
-        # Прокси-транспорт («Ворота») — ОБЩИЙ для всех пользователей.
-        self.proxy_transport: ProxyTransport | None = None
         # Изолированный worker-процесс для операций с частями файлов.
         self.chunk_worker: ChunkWorkerClient | None = None
         # Изолированный key-ring-процесс: хранитель user_key и расшифровки паролей.
@@ -560,33 +555,6 @@ def try_acquire_op_slot(user_id: int, limit: int) -> bool:
         return True
 
 
-def get_proxy_transport(settings: SettingsDep) -> ProxyTransport:
-    """Вернуть общий прокси-транспорт (создаёт при первом обращении).
-
-    Один экземпляр на всё приложение (см. _AppState.proxy_transport): пул
-    прокси-соединений общий для всех пользователей, чтобы не плодить туннели
-    к одному и тому же прокси под каждым пользователем (тысячи пользователей
-    иначе открыли бы тысячи дублирующих соединений).
-    """
-    if app_state.proxy_transport is None:
-        app_state.proxy_transport = ProxyTransport(
-            gateway_url=settings.proxy_gateway_url,
-            pool_size=settings.proxy_pool_size,
-            max_connections=settings.proxy_max_connections,
-            ttl=settings.proxy_connect_ttl,
-            bypass=_proxy_bypass(settings.proxy_bypass),
-            mode=settings.proxy_mode,
-        )
-    return app_state.proxy_transport
-
-
-def _proxy_bypass(value: str) -> list[str]:
-    """Разобрать строку исключений прокси (через запятую) в список."""
-    if not value:
-        return []
-    return [p.strip() for p in value.split(",") if p.strip()]
-
-
 def get_chunk_worker() -> ChunkWorkerClient | None:
     """Вернуть изолированный worker-процесс для операций с частями файлов.
 
@@ -640,6 +608,25 @@ def check_auth_rate(limiter: ratelimit.RateLimiter, key: str) -> None:
         )
 
 
+def _bootstrap_proxy_extension(settings: AppSettings) -> None:
+    """Лениво запустить плугин `dsc_vfs_proxy`, если он установлен.
+
+    Ядро не импортирует плугин жёстко: при его отсутствии (extra "proxy" не
+    установлен) ядро продолжает работать без прокси. Плугин подключает
+    HTTP-хук (`ProxyExtension.register`) и, если задан `proxy_gateway_url`,
+    включает SOCKS5-перехват сокетов (`enable_socks5`).
+    """
+    try:
+        from dsc_vfs_proxy import ProxyExtension  # type: ignore[import-not-found]
+    except ImportError:
+        return  # плугин не установлен — ядро работает без прокси
+    from dsc_vfs_solvent.hooks import hooks
+
+    ext = ProxyExtension(settings)
+    ext.register(hooks)        # HTTP-хук (nginx/SDK «Ворот»)
+    ext.enable_socks5()        # SOCKS5-перехват (если proxy_gateway_url задан)
+
+
 def bootstrap(settings: AppSettings) -> None:
     """Инициализировать общее состояние приложения (вызывается при старте)."""
     settings.ensure_dirs()
@@ -660,18 +647,9 @@ def bootstrap(settings: AppSettings) -> None:
     app_state.auth_limiter = ratelimit.RateLimiter(
         limit=settings.rate_limit_max, window=settings.rate_limit_window
     )
-    # Общий прокси-транспорт создаётся сразу при старте (легковесно; сокеты
-    # не открываются до первого обращения — lazy). Пустой gateway_url → выключено.
-    app_state.proxy_transport = ProxyTransport(
-        gateway_url=settings.proxy_gateway_url,
-        pool_size=settings.proxy_pool_size,
-        max_connections=settings.proxy_max_connections,
-        ttl=settings.proxy_connect_ttl,
-        bypass=_proxy_bypass(settings.proxy_bypass),
-        mode=settings.proxy_mode,
-    )
-    # Если шлюз задан — включаем глобальный перехват socket.create_connection.
-    app_state.proxy_transport.install()
+    # Ленивый запуск плугина proxy (если установлен): HTTP-хук и, при заданном
+    # шлюзе, SOCKS5-перехват. Без плугина ядро работает без прокси.
+    _bootstrap_proxy_extension(settings)
     # Изолированный worker-процесс для операций с частями файлов (всегда).
     # Выполняет store/fetch/purge части в отдельном процессе — внутри безопасно
     # применять прокси, не затрагивая основной процесс (БД/HTTP/SMTP).

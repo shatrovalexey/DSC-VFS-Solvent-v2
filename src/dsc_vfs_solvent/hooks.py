@@ -30,21 +30,16 @@ class ExtensionRegistry:
     def __init__(self) -> None:
         self._http_open = None
 
-    def http_open(self, request, timeout=None, proxy_url="", **kwargs):
+    def http_open(self, request, timeout=None, **kwargs):
         """Открыть HTTP-запрос.
 
-        По умолчанию (без плугина) воспроизводит прежнее поведение ядра: при
-        заданном `proxy_url` идёт через `ProxyHandler`, иначе — напрямую
-        `urlopen`. Плугин может заменить `http_open`, чтобы направить запросы
-        через HTTP-прокси/SDK «Ворот»; аргументы совместимы с `urlopen`.
+        По умолчанию (без плугина) — напрямую `urllib.request.urlopen`.
+        Плугин может заменить `http_open`, чтобы направить запросы через
+        HTTP-прокси/SDK «Ворот»; аргументы совместимы с `urlopen` и не несут
+        параметров прокси (плугин берёт адрес прокси из своих настроек).
         """
         if self._http_open is not None:
-            return self._http_open(request, timeout=timeout, proxy_url=proxy_url, **kwargs)
-        if proxy_url:
-            opener = urllib.request.build_opener(
-                urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
-            )
-            return opener.open(request, timeout=timeout)
+            return self._http_open(request, timeout=timeout, **kwargs)
         return urllib.request.urlopen(request, timeout=timeout)
 
     def register(self, plugin) -> None:

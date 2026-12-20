@@ -153,11 +153,10 @@ class S3Driver(StorageDriver):
         request.add_header("Authorization", authorization)
 
     def _open(self, request: urllib.request.Request, timeout: int | None = None):
-        """Выполнить HTTP-запрос (напрямую или через прокси)."""
+        """Выполнить HTTP-запрос (прокси — через хук/плугин)."""
         return open_url(
             request,
             timeout=(timeout if timeout is not None else (self.timeout_op or 60)),
-            proxy_url=self.proxy_url,
         )
 
     # -- Интерфейс StorageDriver ----------------------------------------

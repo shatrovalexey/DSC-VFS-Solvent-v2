@@ -12,8 +12,8 @@ import threading
 
 import pytest
 
-from dsc_vfs_solvent.storage import socks5
-from dsc_vfs_solvent.storage.proxy_transport import ProxyTransport
+from dsc_vfs_proxy import socks5
+from dsc_vfs_proxy.transport import ProxyTransport
 
 
 class _FakeSDK:

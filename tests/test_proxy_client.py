@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from dsc_vfs_solvent.storage.proxy_client import ProxyClient, _normalize_proxy_url
+from dsc_vfs_proxy.proxy_client import ProxyClient, _normalize_proxy_url
 
 
 def test_disabled_when_nothing_set():

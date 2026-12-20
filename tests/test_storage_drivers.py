@@ -83,14 +83,19 @@ class _FakeHTTPResponse:
 
 
 def _stub_opener(driver: WebDAVDriver, monkeypatch, responses: list) -> mock.Mock:
-    """Подменить `_opener`, возвращая заранее заданные ответы по очереди.
+    """Подменить `open_url` (общий хелпер HTTP-драйверов) набором ответов.
 
+    WebDAV-драйвер открывает HTTP-запросы через общий хелпер `open_url`
+    (модуль `dsc_vfs_solvent.storage.base`), который делегирует в реестр хуков.
+    Мокаем `open_url` в модуле драйвера, возвращая заранее заданные ответы.
     Каждый элемент `responses` — либо экземпляр `_FakeHTTPResponse` (успех),
-    либо исключение (для URL/HTTP-ошибок). Возвращает mock `_opener`.
+    либо исключение (для URL/HTTP-ошибок). Возвращает mock `opener`.
     """
+    import dsc_vfs_solvent.storage.webdav as webdav_mod
+
     opener = mock.Mock()
     opener.open.side_effect = responses
-    monkeypatch.setattr(driver, "_opener", lambda: opener)
+    monkeypatch.setattr(webdav_mod, "open_url", opener.open)
     return opener
 
 

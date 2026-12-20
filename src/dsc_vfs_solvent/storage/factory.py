@@ -43,7 +43,6 @@ def build_driver(
     storage_timeouts: dict[str, dict[str, int]] | None = None,
     op_retries: int = 3,
     retry_delay: float = 1.0,
-    proxy_url: str = "",
 ) -> StorageDriver:
     """Создать экземпляр драйвера для аккаунта.
 
@@ -74,5 +73,4 @@ def build_driver(
         timeout_op=timeout_op,
         op_retries=op_retries,
         retry_delay=retry_delay,
-        proxy_url=proxy_url,
     )

@@ -41,19 +41,14 @@ def http_endpoint(host: str, port: int | None) -> str:
     return f"{scheme}://{netloc}"
 
 
-def open_url(
-    request: urllib.request.Request,
-    timeout: int | None = None,
-    proxy_url: str = "",
-):
-    """Открыть HTTP-запрос, при необходимости через nginx-прокси.
+def open_url(request: urllib.request.Request, timeout: int | None = None):
+    """Открыть HTTP-запрос, делегируя в общий реестр хуков (`hooks.http_open`).
 
-    Делегирует в общий реестр хуков (`hooks.http_open`): без плугина это
-    воспроизводит прежнее поведение (при заданном `proxy_url` — через
-    ProxyHandler, иначе напрямую), а внешний плугин (например, proxy) может
-    полностью заменить способ открытия запроса.
+    Ядро не знает о прокси: без плугина хук открывает запрос напрямую, а
+    внешний плугин (например, proxy) может полностью заменить способ открытия
+    (в т.ч. через nginx-прокси/SDK).
     """
-    return hooks.http_open(request, timeout=timeout, proxy_url=proxy_url)
+    return hooks.http_open(request, timeout=timeout)
 
 
 def http_error(label: str, prefix: str, exc: Exception) -> StorageError:
@@ -110,7 +105,6 @@ class StorageDriver(ABC):
         timeout_op: int | None = None,
         op_retries: int = 3,
         retry_delay: float = 1.0,
-        proxy_url: str = "",
     ) -> None:
         self.account = account
         self.password = password
@@ -124,9 +118,6 @@ class StorageDriver(ABC):
         # задано, используем разумные значения по умолчанию.
         self.timeout_connect = timeout_connect
         self.timeout_op = timeout_op
-        # HTTP(S)-прокси для HTTP-драйверов (nginx-слой proxy-проекта). Пусто —
-        # без прокси. Драйверы, не работающие по HTTP, его игнорируют.
-        self.proxy_url = proxy_url or ""
 
     def prepare(self) -> Self:
         """Установить соединение, повторив попытку до `max_attempts` раз.

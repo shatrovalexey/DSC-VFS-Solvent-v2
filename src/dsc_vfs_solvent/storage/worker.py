@@ -113,7 +113,6 @@ class ChunkWorker:
             storage_timeouts=self.settings.storage_timeouts,
             op_retries=max(0, int(sr.get("attempts", 3))),
             retry_delay=max(0.0, float(sr.get("delay", 1.0))),
-            proxy_url=self.settings.proxy_nginx_url,
         )
 
     # -- команды ---------------------------------------------------------
