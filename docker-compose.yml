@@ -70,30 +70,6 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # Отдельный процесс периодической проверки доступности аккаунтов. Управляется
-  # независимо от `app` (рестарт/правка watcher не трогает веб-приложение).
-  # Ограничение: зашифрованные ключом пользователя пароли в отдельном процессе
-  # расшифровать нельзя, поэтому wathcer обрабатывает аккаунты с пустым
-  # password_cipher; полную проверку с аутентификацией делает встроенный
-  # AccountProber в `app`.
-  account-watcher:
-    build: .
-    depends_on:
-      db:
-        condition: service_healthy
-    environment:
-      DB_HOST: ${DB_HOST:-db}
-      DB_PORT: ${DB_PORT:-5432}
-      DB_USER: ${POSTGRES_USER:-dsc}
-      DB_PASSWORD: ${POSTGRES_PASSWORD:-dsc}
-      DB_NAME: ${POSTGRES_DB:-dsc_vfs_solvent}
-    volumes:
-      # Делим с приложением config/settings.json (ключи, настройки) и data.
-      - appdata:/app
-    command:
-      - /watcher-entrypoint.sh
-    restart: unless-stopped
-
 volumes:
   pgdata:
   appdata:

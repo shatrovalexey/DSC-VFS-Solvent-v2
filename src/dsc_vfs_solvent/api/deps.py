@@ -22,7 +22,6 @@ from dsc_vfs_solvent.settings import AppSettings
 from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
 from dsc_vfs_solvent.storage.factory import build_driver
 from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
-from dsc_vfs_solvent.storage.prober import AccountProber
 from dsc_vfs_solvent.storage.worker import ChunkWorkerClient
 
 _bearer = HTTPBearer(auto_error=False)
@@ -474,8 +473,6 @@ class _AppState:
         # (replicate/dereplicate/migrate) + блокировка доступа.
         self.active_ops: dict[int, int] = {}
         self.ops_lock = threading.Lock()
-        # Фоновый проверщик доступности аккаунтов хранилищ (periodic).
-        self.account_prober: AccountProber | None = None
 
 
 app_state = _AppState()
@@ -666,22 +663,10 @@ def bootstrap(settings: AppSettings) -> None:
         client = KeyRingClient(settings)
         app_state.keyring_client = client
         client.start()
-    # Фоновый проверщик доступности аккаунтов (периодический). Работает по
-    # аккаунтам, чей ключ доступен в keyring (см. storage/prober.py); из-за
-    # невозможности расшифровать пароли без ключа пользователя полный обход
-    # всех пользователей не выполняется.
-    prober = AccountProber(settings)
-    app_state.account_prober = prober
-    prober.start()
 
 
 def stop_workers() -> None:
     """Остановить фоновые worker-процессы (вызывается при завершении)."""
-    # Сначала останавливаем проверщик доступности аккаунтов.
-    prober = app_state.account_prober
-    if prober is not None:
-        prober.stop()
-        app_state.account_prober = None
     worker = app_state.chunk_worker
     if worker is not None:
         worker.stop()
