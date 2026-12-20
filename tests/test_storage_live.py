@@ -174,3 +174,32 @@ def _imap_uid_exists_on(conn: imaplib.IMAP4_SSL, creds: dict, uid: str) -> bool:
     if status != "OK":
         return False
     return uid.encode() in data[0].split()
+
+
+def test_live_vk_store_fetch_purge():
+    """Реальная передача store → fetch → purge через VK «Документы».
+
+    VK — эксперимент. Использует выданный access_token (login), пароль и
+    host не нужны. Документ сохраняется как 'part.txt', fetch сверяет байты,
+    purge удаляет. Если токен истёк — тест упадёт с ошибкой API.
+    """
+    creds = _CREDS.get("vk")
+    if not creds:
+        pytest.skip("нет параметров подключения для 'vk' "
+                    "(нужен tests/credentials.json с access_token)")
+
+    data = _random_bytes("vk")
+    drv = _build("vk", creds).prepare()
+    try:
+        remote_id = drv.store(data)
+        assert remote_id, "vk: store вернул пустой id"
+
+        got = drv.fetch(remote_id)
+        assert hashlib.sha256(got).digest() == hashlib.sha256(data).digest(), (
+            "vk: данные не совпали после fetch"
+        )
+        assert got == data, "vk: содержимое не совпало"
+
+        assert drv.purge(remote_id) is True, "vk: purge вернул не True"
+    finally:
+        drv.finish()

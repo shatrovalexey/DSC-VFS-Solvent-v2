@@ -17,7 +17,7 @@
 ```bash
 make test            # полный mock-набор (без реальных серверов)
 make test-drivers    # только драйверы + инфраструктура хранилища (mock)
-make test-live       # реальные серверы: FTP/FTPS/SFTP/WebDAV/IMAP/S3 (без mock)
+make test-live       # реальные серверы: FTP/FTPS/SFTP/WebDAV/IMAP/S3/VK (без mock)
 make test-all        # всё вместе: mock + live
 make lint            # ruff-проверка src/ и tests/
 ```
@@ -58,7 +58,7 @@ make lint            # ruff-проверка src/ и tests/
 
 **`tests/test_storage_live.py`** — помечены маркером `e2e`; выполняют реальную
 передачу store → fetch → purge против подключённых серверов
-(FTP/FTPS/SFTP/WebDAV/IMAP/S3). Данные — случайные байты, после fetch сверяются
+(FTP/FTPS/SFTP/WebDAV/IMAP/S3/VK). Данные — случайные байты, после fetch сверяются
 по SHA-256, после purge подтверждается отсутствие части на сервере.
 
 Live-тесты **не входят** в обычный `pytest` (маркер `e2e` исключён через
