@@ -34,7 +34,7 @@ KEY_SIZE = 2048
 
 
 def _now() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc)
+    return dt.datetime.now(dt.UTC)
 
 
 def fingerprint_of_pem(cert_pem: str) -> str | None:

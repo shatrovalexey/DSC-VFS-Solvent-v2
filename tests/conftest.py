@@ -61,7 +61,7 @@ def capture_code(monkeypatch) -> dict[str, str]:
     """
     captured: dict[str, str] = {}
 
-    def _capture(settings, to, code, purpose):  # noqa: ARG001
+    def _capture(settings, to, code, purpose):
         captured["code"] = code
         captured[purpose] = code
 

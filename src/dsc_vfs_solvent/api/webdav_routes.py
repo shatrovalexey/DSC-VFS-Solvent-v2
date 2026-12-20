@@ -119,7 +119,7 @@ class WebDAVDispatch:
         # Восстановить привязанный user_key серверным master-ключом через key-ring.
         try:
             self.svc.set_from_master(user.id, cert.user_key_cipher, self.settings.master_key)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning("Не удалось восстановить ключ пользователя id=%s по mTLS-сертификату", user.id)
         self.user_id = user.id
         self.username = user.username
@@ -135,7 +135,7 @@ class WebDAVDispatch:
         if user.key_cipher:
             try:
                 self.svc.unwrap_store(user.id, user.key_cipher, password)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 log.warning("Не удалось восстановить ключ пользователя id=%s по паролю", user.id)
         self.manager = self._build_manager(user.id)
 
@@ -155,7 +155,7 @@ class WebDAVDispatch:
 
     def options(self) -> Response:
         resp = Response(status_code=200)
-        resp.headers["Allow"] = ", ".join(
+        resp.headers["Allow"] = ", ".join(  # noqa: FLY002 - фиксированный список HTTP-методов
             ["OPTIONS", "GET", "HEAD", "PROPFIND", "MKCOL", "PUT", "DELETE", "MOVE", "COPY", "LOCK", "UNLOCK"]
         )
         resp.headers["DAV"] = "1, 2"

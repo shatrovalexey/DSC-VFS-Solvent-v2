@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-import dsc_vfs_solvent.api.routes as routes
+from dsc_vfs_solvent.api import routes
 
 ACC = {
     "driver": "ftp",

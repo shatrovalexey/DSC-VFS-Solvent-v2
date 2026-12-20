@@ -11,14 +11,14 @@ from dsc_vfs_solvent.storage.vk import VKDriver
 from dsc_vfs_solvent.storage.webdav import WebDAVDriver
 
 __all__ = [
-    "StorageDriver",
-    "StorageError",
     "FTPDriver",
     "FTPSDriver",
     "IMAPDriver",
-    "SFTPDriver",
-    "WebDAVDriver",
     "S3Driver",
-    "VKDriver",
+    "SFTPDriver",
     "SMBDriver",
+    "StorageDriver",
+    "StorageError",
+    "VKDriver",
+    "WebDAVDriver",
 ]

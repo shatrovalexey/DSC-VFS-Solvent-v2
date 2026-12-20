@@ -114,7 +114,7 @@ class S3Driver(StorageDriver):
             f"{k}:{v.strip()}\n" for k, v in sorted(headers.items())
         )
 
-        canonical_request = "\n".join([
+        canonical_request = "\n".join([  # noqa: FLY002 - выравнивание SigV4-запроса
             request.get_method(),
             canonical_uri,
             canonical_query,

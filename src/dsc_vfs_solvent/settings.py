@@ -16,7 +16,6 @@ from pydantic import BaseModel, Field
 
 from dsc_vfs_solvent import crypto
 
-
 # Единый источник срока действия токена доступа по умолчанию (секунды).
 # Значение поля AppSettings.token_ttl_seconds и все места, где нужен токен,
 # зависят от этой константы — не дублируй число в других модулях.
@@ -222,7 +221,7 @@ class AppSettings(BaseModel):
         mtls.MTLSStore(self.data_dir).ensure_ca()
 
     @classmethod
-    def load(cls, path: Path | None = None) -> "AppSettings":
+    def load(cls, path: Path | None = None) -> AppSettings:
         """Загрузить настройки.
 
         Приоритет: файл конфигурации (config/settings.json или DSC_VFS_CONFIG),

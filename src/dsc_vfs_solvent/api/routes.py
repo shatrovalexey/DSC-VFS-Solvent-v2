@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import Annotated, Union
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -225,13 +225,12 @@ def delete_my_account(
         for item in db.list_files(current_user.id, limit=10_000):
             try:
                 manager.purge(item.id, user_id=current_user.id)
-            except Exception as exc:
+            except Exception:
                 # Не бросаем 400 — аккаунт удаляем всё равно, но не молчим:
                 # логируем с полным исключением и запоминаем файл.
-                log.error(
-                    "Не удалось уничтожить файл id=%s user_id=%s: %s",
-                    item.id, current_user.id, exc,
-                    exc_info=True,
+                log.exception(
+                    "Не удалось уничтожить файл id=%s user_id=%s",
+                    item.id, current_user.id,
                 )
                 failed.append(item.id)
         auth.delete_account(db, current_user.id)
@@ -249,7 +248,7 @@ def delete_my_account(
     return MessageResponse(message=message)
 
 
-@router.post("/auth/login", response_model=Union[AuthResponse, LoginStep1Response])
+@router.post("/auth/login", response_model=AuthResponse | LoginStep1Response)
 def login(
     request: Request,
     payload: LoginRequest,
@@ -886,7 +885,7 @@ REPLICATION_LEVELS = ("low", "medium", "high")
 async def upload_file(
     current_user: CurrentUser,
     settings: SettingsDep,
-    file: UploadFile = File(...),
+    file: UploadFile = File(...),  # noqa: B008 - FastAPI-дефолт формы
     svc: Annotated[KeyRingService | None, Depends(_optional_user_key)] = None,
     replication: str = Query(default="low", description="Уровень репликации: low/medium/high"),
     folder: str = Query(default="", description="Папка для сохранения файла (пусто — корень)"),

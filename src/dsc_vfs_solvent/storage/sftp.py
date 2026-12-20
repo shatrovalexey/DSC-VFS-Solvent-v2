@@ -9,8 +9,12 @@ from __future__ import annotations
 
 import paramiko
 
-from dsc_vfs_solvent.storage.base import (DEFAULT_ACCOUNT_PATH, StorageDriver,
-                                          StorageError, new_blob_remote_id)
+from dsc_vfs_solvent.storage.base import (
+    DEFAULT_ACCOUNT_PATH,
+    StorageDriver,
+    StorageError,
+    new_blob_remote_id,
+)
 
 
 class SFTPDriver(StorageDriver):

@@ -56,7 +56,7 @@ def test_download_log_recorded_on_access(client, file_with_nodes, user_headers):
     # исключение при чтении тела) не отменяет запись в журнале.
     try:
         client.get(f"/api/share/{share['token']}")
-    except Exception:
+    except Exception:  # noqa: BLE001 - проверяем, что чтение с ошибкой не отменяет запись
         pass
 
     log = client.get(

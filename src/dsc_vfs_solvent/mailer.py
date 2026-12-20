@@ -94,6 +94,6 @@ def send_code(settings: AppSettings, to_email: str, code: str, purpose: str) -> 
         finally:
             server.quit()
         log.info("Письмо отправлено: to=%s", to_email)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         log.error("Не удалось отправить письмо на %s: %s", to_email, exc)
         raise

@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from sqlalchemy import create_engine, delete, func, select, text
-from sqlalchemy.engine import Engine, URL
+from sqlalchemy.engine import URL, Engine
 from sqlalchemy.exc import DBAPIError, DisconnectionError, InterfaceError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -104,7 +104,7 @@ class Database:
         for attempt in range(DB_RETRY_ATTEMPTS):
             try:
                 return func(*args, **kwargs)
-            except BaseException as exc:  # noqa: BLE001
+            except BaseException as exc:
                 if not self._is_connection_error(exc):
                     raise
                 last_error = exc
@@ -141,7 +141,7 @@ class Database:
                 # Именно здесь возникает ошибка, если СУБД недоступна:
                 # берём соединение из пула до передачи управления блоку.
                 session.connection()
-            except BaseException as exc:  # noqa: BLE001
+            except BaseException as exc:
                 session.close()
                 if not self._is_connection_error(exc):
                     raise
@@ -261,7 +261,7 @@ class Database:
                 return None
             user.banned = banned
             if banned:
-                user.banned_at = dt.datetime.now(dt.timezone.utc)
+                user.banned_at = dt.datetime.now(dt.UTC)
                 # При бане отзываем все токены доступа.
                 s.execute(delete(AuthToken).where(AuthToken.user_id == user_id))
             else:
@@ -276,7 +276,7 @@ class Database:
         даже если до конца месяца оставался 1 день. Возвращает количество
         снятых банов.
         """
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         with self.session() as s:
             users = list(
                 s.scalars(
@@ -330,7 +330,7 @@ class Database:
         (DEFAULT_TOKEN_TTL_SECONDS). Значение не зашито здесь, чтобы не
         дублировать константу.
         """
-        expires = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=ttl)
+        expires = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=ttl)
         with self.session() as s:
             token_id = self._insert(
                 s,
@@ -346,7 +346,7 @@ class Database:
         return result
 
     def get_user_by_token_hash(self, token_hash: str) -> User | None:
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         with self.session() as s:
             token = s.scalar(
                 select(AuthToken).where(
@@ -391,7 +391,7 @@ class Database:
                     identifier=identifier,
                     code_hash=code_hash,
                     purpose=purpose,
-                    expires_at=dt.datetime.now(dt.timezone.utc) + minutes,
+                    expires_at=dt.datetime.now(dt.UTC) + minutes,
                 ),
             )
         result = self.get(VerificationCode, code_id)
@@ -406,7 +406,7 @@ class Database:
 
         Код одноразовый: при успешной проверке удаляется.
         """
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         with self.session() as s:
             code = s.scalar(
                 select(VerificationCode).where(
@@ -440,7 +440,7 @@ class Database:
                     challenge_id=challenge_id,
                     username=username,
                     code_hash=code_hash,
-                    expires_at=dt.datetime.now(dt.timezone.utc)
+                    expires_at=dt.datetime.now(dt.UTC)
                     + dt.timedelta(seconds=ttl),
                 ),
             )
@@ -453,7 +453,7 @@ class Database:
         self, challenge_id: str, username: str
     ) -> LoginChallenge | None:
         """Найти незахваченный (не истёкший) вызов 2FA по id и e-mail."""
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         with self.session() as s:
             return s.scalar(
                 select(LoginChallenge).where(
@@ -1183,7 +1183,7 @@ class Database:
             return s.scalar(
                 select(PublicLink).where(
                     PublicLink.token == token,
-                    PublicLink.disabled == False,  # noqa: E712
+                    PublicLink.disabled == False,
                 )
             )
 
@@ -1253,7 +1253,7 @@ class Database:
     ) -> ClientCertificate:
         """Зарегистрировать выданный клиентский сертификат в БД."""
         if expires_at is None:
-            expires_at = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=825)
+            expires_at = dt.datetime.now(dt.UTC) + dt.timedelta(days=825)
         with self.session() as s:
             cert = ClientCertificate(
                 user_id=user_id,
@@ -1276,11 +1276,11 @@ class Database:
         (mTLS). Просроченные и отозванные не возвращаются.
         """
         with self.session() as s:
-            now = dt.datetime.now(dt.timezone.utc)
+            now = dt.datetime.now(dt.UTC)
             return s.scalar(
                 select(ClientCertificate).where(
                     ClientCertificate.fingerprint == fingerprint,
-                    ClientCertificate.revoked == False,  # noqa: E712
+                    ClientCertificate.revoked == False,
                     ClientCertificate.expires_at > now,
                 )
             )

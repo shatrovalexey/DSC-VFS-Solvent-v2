@@ -74,7 +74,7 @@ def issue_client_cert(
     except UserKeyError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     store = MTLSStore(settings.data_dir)
-    cert_path, p12_path, fingerprint = store.issue_client_cert(
+    _cert_path, _p12_path, fingerprint = store.issue_client_cert(
         current_user.id, user_key_raw
     )
     # user_key привязывается к сертификату, зашифрованный master-key'ом.

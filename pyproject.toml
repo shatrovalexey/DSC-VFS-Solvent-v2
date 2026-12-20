@@ -50,6 +50,19 @@ dsc_vfs_solvent = ["py.typed", "web/*.html", "web/dist/*"]
 line-length = 100
 target-version = "py311"
 
+[tool.ruff.lint]
+# S110/S112 — намеренное глушение исключений в cleanup-путях (закрытие
+# соединений с внешними хранилищами и БД): там логировать нечего, «лучше старый
+# файл, чем упасть». Отключены осознанно, чтобы не засорять дерево noqa-комментами.
+ignore = ["S110", "S112"]
+
+[tool.ruff.lint.per-file-ignores]
+# Blind-перехват Exception в API-слое нужен для возврата HTTP-ответа/изоляции
+# обработчика от сбоя в хранилище; осознанно разрешён в маршрутах.
+"src/dsc_vfs_solvent/api/*.py" = ["BLE001"]
+"src/dsc_vfs_solvent/__init__.py" = ["BLE001"]
+"src/dsc_vfs_solvent/mtls.py" = ["BLE001"]
+
 [tool.pytest.ini_options]
 markers = [
     "e2e: интеграционные тесты драйверов против реальных серверов (FTP/FTPS/SFTP/IMAP/WebDAV)",

@@ -18,9 +18,9 @@ import hashlib
 import hmac
 import secrets
 
+from argon2 import low_level as argon2
 from Crypto.Cipher import AES, PKCS1_OAEP
 from Crypto.PublicKey import RSA
-from argon2 import low_level as argon2
 
 AES_KEY_SIZE = 32  # AES-256
 BLOCK_SIZE = AES.block_size  # 16 байт

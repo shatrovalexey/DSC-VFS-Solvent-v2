@@ -76,7 +76,7 @@ def ensure_certificate(
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "dsc-vfs-solvent"),
         ]
     )
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     certificate = (
         x509.CertificateBuilder()
         .subject_name(subject)

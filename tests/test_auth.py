@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-
 from dsc_vfs_solvent.api.main import app
 
 PASSWORD = "secret-pass-123"

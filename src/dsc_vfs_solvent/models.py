@@ -21,7 +21,6 @@ def default_uid() -> str:
 class Base(DeclarativeBase):
     """Базовый класс всех ORM-моделей (объявляет метаданные таблиц)."""
 
-    pass
 
 
 class User(Base):
@@ -70,37 +69,37 @@ class User(Base):
             return None
         banned_at = self.banned_at
         if banned_at.tzinfo is None:
-            banned_at = banned_at.replace(tzinfo=dt.timezone.utc)
+            banned_at = banned_at.replace(tzinfo=dt.UTC)
         if banned_at.month == 12:
-            return dt.datetime(banned_at.year + 1, 1, 1, tzinfo=dt.timezone.utc)
-        return dt.datetime(banned_at.year, banned_at.month + 1, 1, tzinfo=dt.timezone.utc)
+            return dt.datetime(banned_at.year + 1, 1, 1, tzinfo=dt.UTC)
+        return dt.datetime(banned_at.year, banned_at.month + 1, 1, tzinfo=dt.UTC)
 
     # Аккаунты хранилищ пользователя (удаляются вместе с пользователем).
-    accounts: Mapped[list["Account"]] = relationship(
+    accounts: Mapped[list[Account]] = relationship(
         back_populates="owner", cascade="all, delete-orphan"
     )
     # Файлы пользователя (удаляются вместе с пользователем).
-    files: Mapped[list["FileItem"]] = relationship(
+    files: Mapped[list[FileItem]] = relationship(
         back_populates="owner", cascade="all, delete-orphan"
     )
     # Папки пользователя (дерево; удаляются вместе с пользователем).
-    folders: Mapped[list["Folder"]] = relationship(
+    folders: Mapped[list[Folder]] = relationship(
         back_populates="owner", cascade="all, delete-orphan"
     )
     # Токены доступа пользователя (удаляются вместе с пользователем).
-    tokens: Mapped[list["AuthToken"]] = relationship(
+    tokens: Mapped[list[AuthToken]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
     # Фоновые задачи загрузки файлов пользователя.
-    upload_tasks: Mapped[list["UploadTask"]] = relationship(
+    upload_tasks: Mapped[list[UploadTask]] = relationship(
         back_populates="owner"
     )
     # Публичные ссылки на скачивание файлов пользователя.
-    public_links: Mapped[list["PublicLink"]] = relationship(
+    public_links: Mapped[list[PublicLink]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
     # Клиентские сертификаты для mTLS-входа в WebDAV.
-    client_certificates: Mapped[list["ClientCertificate"]] = relationship(
+    client_certificates: Mapped[list[ClientCertificate]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
 
@@ -235,7 +234,7 @@ class Account(Base):
     # Обратная ссылка на пользователя-владельца аккаунта.
     owner: Mapped[User] = relationship(back_populates="accounts")
     # Части файлов, размещённые в этом аккаунте.
-    nodes: Mapped[list["FileNode"]] = relationship(back_populates="account")
+    nodes: Mapped[list[FileNode]] = relationship(back_populates="account")
 
 
 class Folder(Base):
@@ -274,15 +273,15 @@ class Folder(Base):
     # Обратная связь с владельцем.
     owner: Mapped[User] = relationship(back_populates="folders")
     # Родительская папка.
-    parent: Mapped["Folder | None"] = relationship(
+    parent: Mapped[Folder | None] = relationship(
         remote_side=[id], back_populates="children"
     )
     # Дочерние папки (каскадно удаляются вместе с родителем).
-    children: Mapped[list["Folder"]] = relationship(
+    children: Mapped[list[Folder]] = relationship(
         back_populates="parent", cascade="all, delete-orphan"
     )
     # Файлы, лежащие непосредственно в этой папке.
-    files: Mapped[list["FileItem"]] = relationship(
+    files: Mapped[list[FileItem]] = relationship(
         back_populates="folder_link"
     )
 
@@ -327,13 +326,13 @@ class FileItem(Base):
     # Обратная ссылка на пользователя-владельца файла.
     owner: Mapped[User] = relationship(back_populates="files")
     # Папка, в которой лежит файл (None — корень).
-    folder_link: Mapped["Folder | None"] = relationship(back_populates="files")
+    folder_link: Mapped[Folder | None] = relationship(back_populates="files")
     # Части (nodes), из которых состоит файл; удаляются вместе с файлом.
-    nodes: Mapped[list["FileNode"]] = relationship(
+    nodes: Mapped[list[FileNode]] = relationship(
         back_populates="file_item", cascade="all, delete-orphan"
     )
     # Публичные ссылки на скачивание этого файла; удаляются вместе с файлом.
-    public_links: Mapped[list["PublicLink"]] = relationship(
+    public_links: Mapped[list[PublicLink]] = relationship(
         back_populates="file_item", cascade="all, delete-orphan"
     )
 
@@ -505,7 +504,7 @@ class PublicLink(Base):
     # Файл, на который ведёт ссылка.
     file_item: Mapped[FileItem] = relationship(back_populates="public_links")
     # Журнал скачиваний по этой ссылке (каскадно удаляется со ссылкой).
-    downloads: Mapped[list["ShareDownload"]] = relationship(
+    downloads: Mapped[list[ShareDownload]] = relationship(
         back_populates="link", cascade="all, delete-orphan"
     )
 

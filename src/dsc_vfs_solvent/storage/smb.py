@@ -21,8 +21,12 @@ from __future__ import annotations
 
 import smbclient
 
-from dsc_vfs_solvent.storage.base import (DEFAULT_ACCOUNT_PATH, StorageDriver,
-                                          StorageError, new_blob_remote_id)
+from dsc_vfs_solvent.storage.base import (
+    DEFAULT_ACCOUNT_PATH,
+    StorageDriver,
+    StorageError,
+    new_blob_remote_id,
+)
 
 # Порт SMB по умолчанию.
 DEFAULT_SMB_PORT = 445
@@ -55,7 +59,7 @@ class SMBDriver(StorageDriver):
                 port=self.account.port or DEFAULT_SMB_PORT,
                 encrypt=None,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise StorageError(f"SMB: не удалось подключиться: {exc}") from exc
         # Создаём рабочую папку внутри шары, если её нет.
         workdir = self._resource_url(DEFAULT_ACCOUNT_PATH)
@@ -83,7 +87,7 @@ class SMBDriver(StorageDriver):
         try:
             with smbclient.open_file(path, "wb") as fh:
                 fh.write(message)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise StorageError(f"SMB: ошибка сохранения: {exc}") from exc
         return remote_id
 
@@ -92,7 +96,7 @@ class SMBDriver(StorageDriver):
         try:
             with smbclient.open_file(path, "rb") as fh:
                 return fh.read()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise StorageError(f"SMB: ошибка чтения: {exc}") from exc
 
     def _do_purge(self, remote_id: str) -> bool:
@@ -100,7 +104,7 @@ class SMBDriver(StorageDriver):
         try:
             smbclient.unlink(path)
             return True
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise StorageError(f"SMB: ошибка удаления: {exc}") from exc
 
     def finish(self) -> None:
