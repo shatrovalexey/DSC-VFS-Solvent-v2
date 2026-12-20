@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import base64
 
-
 from dsc_vfs_solvent.mtls import MTLSStore, fingerprint_of_pem
 
 
@@ -120,10 +119,10 @@ def test_webdav_auth_by_client_cert(client, user, user_headers):
 
     from dsc_vfs_solvent.api.webdav_routes import WebDAVDispatch
 
-    d = WebDAVDispatch(app_state.db, app_state.settings, None, 0, "")
+    d = WebDAVDispatch(app_state.db, app_state.settings, 0, "")
     assert d._auth_client_cert(cert_text) is True
     assert d.user_id == user["user_id"]
-    assert d.user_key is not None  # привязанный к сертификату ключ восстановлен
+    assert d.svc.has_key(d.user_id) is True  # привязанный к сертификату ключ восстановлен
 
 
 def test_webdav_auth_bad_cert_rejected(client):

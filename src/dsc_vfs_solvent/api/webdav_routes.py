@@ -31,9 +31,8 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import StreamingResponse
 
 from dsc_vfs_solvent import crypto
-from dsc_vfs_solvent.api.deps import build_storage_manager, get_app_settings
+from dsc_vfs_solvent.api.deps import _get_keyring_service, build_storage_manager, get_app_settings
 from dsc_vfs_solvent.db import Database
-from dsc_vfs_solvent.keyring import UserKeyStore
 from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.settings import AppSettings
 
@@ -63,16 +62,20 @@ class WebDAVDispatch:
         self,
         db: Database,
         settings: AppSettings,
-        user_key: str | None,
         user_id: int,
         username: str,
     ) -> None:
         self.db = db
         self.settings = settings
-        self.user_key = user_key
+        self.svc = _get_keyring_service()
         self.user_id = user_id
         self.username = username
-        self.manager = build_storage_manager(settings, db, user_key) if user_key else None
+        self.manager = self._build_manager(user_id)
+
+    def _build_manager(self, user_id: int):
+        if not self.svc.has_key(user_id):
+            return None
+        return build_storage_manager(self.settings, self.db, user_id)
 
     def _auth_basic_ok(self, auth_header: str | None) -> bool:
         if not auth_header or not auth_header.lower().startswith("basic "):
@@ -113,49 +116,28 @@ class WebDAVDispatch:
         user = self.db.get_user_by_id(cert.user_id)
         if user is None:
             return False
-        # Расшифровать привязанный user_key серверным master-ключом.
+        # Восстановить привязанный user_key серверным master-ключом через key-ring.
         try:
-            user_key = crypto.decrypt_node_password(
-                cert.user_key_cipher, self.settings.master_key
-            )
-        except Exception:
-            user_key = None
+            self.svc.set_from_master(user.id, cert.user_key_cipher, self.settings.master_key)
+        except Exception:  # noqa: BLE001
+            log.warning("Не удалось восстановить ключ пользователя id=%s по mTLS-сертификату", user.id)
         self.user_id = user.id
         self.username = user.username
-        self.user_key = user_key
-        self.manager = (
-            build_storage_manager(self.settings, self.db, self.user_key)
-            if self.user_key
-            else None
-        )
+        self.manager = self._build_manager(user.id)
         return True
 
     def _store_user(self, user, password: str) -> None:
-        """Зафиксировать user_id/username/user_key для авторизованного пользователя."""
+        """Зафиксировать user_id/username и восстановить ключ через key-ring."""
         self.user_id = user.id
         self.username = user.username
         # Ключ восстанавливается из `key_cipher` паролем — независимо от
-        # веб-входа. Записывается в общий keyring для остальных подсистем.
-        store = UserKeyStore(
-            private_key_pem=self.settings.rsa_private_pem,
-            public_key_pem=self.settings.rsa_public_pem,
-        )
-        user_key = None
+        # веб-входа. Записывается в key-ring для остальных подсистем.
         if user.key_cipher:
             try:
-                user_key = crypto.unwrap_user_key(user.key_cipher, password)
-            except Exception:
-                user_key = None
-        if user_key is not None:
-            store.set(self.user_id, user_key)
-            self.user_key = user_key
-        else:
-            self.user_key = None
-        self.manager = (
-            build_storage_manager(self.settings, self.db, self.user_key)
-            if self.user_key
-            else None
-        )
+                self.svc.unwrap_store(user.id, user.key_cipher, password)
+            except Exception:  # noqa: BLE001
+                log.warning("Не удалось восстановить ключ пользователя id=%s по паролю", user.id)
+        self.manager = self._build_manager(user.id)
 
     # -- 404 / 405 ---------------------------------------------------------
 
@@ -342,8 +324,7 @@ class WebDAVDispatch:
         if not dest:
             return Response(status_code=400)
         dest_path = urllib.parse.unquote(dest)
-        if dest_path.startswith(DAV_PREFIX):
-            dest_path = dest_path[len(DAV_PREFIX):]
+        dest_path = dest_path.removeprefix(DAV_PREFIX)
         dest_path = dest_path.strip("/").replace("\\", "/")
 
         resolved = self.db.resolve_path(self.user_id, path)
@@ -389,8 +370,7 @@ class WebDAVDispatch:
         if not dest:
             return Response(status_code=400)
         dest_path = urllib.parse.unquote(dest)
-        if dest_path.startswith(DAV_PREFIX):
-            dest_path = dest_path[len(DAV_PREFIX):]
+        dest_path = dest_path.removeprefix(DAV_PREFIX)
         dest_path = dest_path.strip("/").replace("\\", "/")
 
         resolved = self.db.resolve_path(self.user_id, path)
@@ -430,7 +410,7 @@ def _dispatch(
     body: bytes,
     headers: dict[str, str],
 ) -> Response:
-    d = WebDAVDispatch(db, settings, None, 0, "")
+    d = WebDAVDispatch(db, settings, 0, "")
     method = method.upper()
     # OPTIONS WebDAV-клиенты присылают до входа (discovery возможностей) —
     # отвечаем без авторизации.

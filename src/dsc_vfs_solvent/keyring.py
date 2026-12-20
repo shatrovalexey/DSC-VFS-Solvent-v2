@@ -12,14 +12,10 @@ FTP/FTPS/SFTP/IMAP-аккаунтов. Ключ передаётся клиен�
 
 from __future__ import annotations
 
-import time
-
 from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.log import get_logger
 
 log = get_logger(__name__)
-
-KEY_TTL_SECONDS = 15 * 60
 
 
 class UserKeyError(RuntimeError):
@@ -27,12 +23,18 @@ class UserKeyError(RuntimeError):
 
 
 class UserKeyStore:
-    """Кэш ключей пользователей в памяти сервера."""
+    """Кэш ключей пользователей (в памяти key-ring-процесса).
+
+    Ключ хранится до явного `drop` (выход, смена/сброс пароля, бан) или
+    перезапуска key-ring. TTL не используется: фоновые долгие загрузки файлов
+    могут обращаться к расшифровке паролей аккаунтов дольше 15 минут, поэтому
+    ключ должен быть доступен в течение всей сессии пользователя.
+    """
 
     def __init__(self, private_key_pem: str, public_key_pem: str) -> None:
         self._private_key_pem = private_key_pem
         self._public_key_pem = public_key_pem
-        self._keys: dict[int, tuple[str, float]] = {}
+        self._keys: dict[int, str] = {}
 
     @property
     def public_key_pem(self) -> str:
@@ -54,27 +56,20 @@ class UserKeyStore:
         """
         if not user_key:
             raise UserKeyError("Пустой ключ пользователя")
-        self._keys[user_id] = (user_key, time.monotonic() + KEY_TTL_SECONDS)
-        log.info("Ключ пользователя id=%s установлен напрямую (TTL %s c)", user_id, KEY_TTL_SECONDS)
+        self._keys[user_id] = user_key
+        log.info("Ключ пользователя id=%s установлен напрямую", user_id)
 
     def decrypt(self, wrapped_b64: str) -> str:
         """Расшифровать переданный ключ закрытым ключом сервера."""
         try:
             raw = crypto.rsa_decrypt(wrapped_b64, self._private_key_pem)
             return raw.decode("utf-8")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise UserKeyError("Не удалось расшифровать ключ пользователя") from exc
 
     def get(self, user_id: int) -> str | None:
         """Вернуть актуальный ключ пользователя или None."""
-        entry = self._keys.get(user_id)
-        if entry is None:
-            return None
-        user_key, expires_at = entry
-        if time.monotonic() > expires_at:
-            self._keys.pop(user_id, None)
-            return None
-        return user_key
+        return self._keys.get(user_id)
 
     def drop(self, user_id: int) -> None:
         """Забыть ключ пользователя (например, при выходе)."""

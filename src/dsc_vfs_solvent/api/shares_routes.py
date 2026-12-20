@@ -21,6 +21,7 @@ from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.api.deps import (
     CurrentUser,
     CurrentUserKey,
+    KeyRingService,
     SettingsDep,
     _make_public_driver_factory,
     get_db,
@@ -46,13 +47,13 @@ def _make_share_url(request: Request, token: str) -> str:
 
 
 def _build_account_passwords_cipher(
-    db: Database, file_id: str, user_id: int, user_key: str, master_key: str
+    db: Database, file_id: str, user_id: int, svc: KeyRingService, master_key: str
 ) -> str:
     """Собрать и зашифровать снимок паролей аккаунтов файла.
 
     Для каждой части файла нужен пароль её аккаунта при скачивании.
-    Анонимный запрос по ссылке не имеет user_key, поэтому пароли
-    расшифровываются сейчас ключом владельца и шифруются серверным
+    Анонимный запрос по ссылке не имеет ключа, поэтому пароли расшифровываются
+    сейчас ключом владельца (через key-ring) и шифруются серверным
     master-ключом в JSON, сохраняемый в ссылке.
 
     Возвращает JSON-строку {account_id: cipher_b64}, зашифрованную
@@ -67,9 +68,7 @@ def _build_account_passwords_cipher(
             # Аккаунт без пароля (или исчез) — пропускаем, пароль не нужен.
             accounts[node.account_id] = ""
             continue
-        password = crypto.decrypt_account_password(
-            account.password_cipher, user_key
-        )
+        password = svc.decrypt_cipher(user_id, account.password_cipher)
         accounts[node.account_id] = password
     if not accounts:
         return ""
@@ -98,7 +97,7 @@ def create_share(
     file_id: str,
     request: Request,
     current_user: CurrentUser,
-    user_key: CurrentUserKey,
+    svc: CurrentUserKey,
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
 ) -> ShareOut:
@@ -116,7 +115,7 @@ def create_share(
 
     token = secrets.token_urlsafe(16)
     snapshot = _build_account_passwords_cipher(
-        db, file_id, current_user.id, user_key, settings.master_key
+        db, file_id, current_user.id, svc, settings.master_key
     )
     link = db.create_public_link(
         user_id=current_user.id,
@@ -190,7 +189,7 @@ def download_via_share(
     request: Request,
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
-) -> "StreamingResponse":
+) -> StreamingResponse:
     """Скачать файл по публичной ссылке (без авторизации).
 
     Токен является «паролем» ссылки. Отозванные ссылки не действуют.
@@ -219,7 +218,7 @@ def download_via_share(
             user_agent=user_agent,
             referer=referer[:2048],
         )
-    except Exception:  # noqa: BLE001 — журнал не должен ломать скачивание.
+    except Exception:
         log.exception("Не удалось записать журнал скачивания по ссылке %s", token)
 
     passwords = _public_passwords_from_cipher(

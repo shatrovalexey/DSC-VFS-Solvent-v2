@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -50,22 +49,204 @@ def get_user_key_store(settings: SettingsDep) -> UserKeyStore:
     )
 
 
-def _optional_user_key(
-    current_user: CurrentUser,
-    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
-    x_vfs_key: Annotated[str | None, Header()] = None,
-) -> str | None:
-    """Ключ пользователя, если он уже есть в кэше или передан в заголовке."""
-    key = store.get(current_user.id)
-    if key is not None:
-        return key
-    if x_vfs_key:
-        try:
-            store.receive(current_user.id, x_vfs_key)
-            return store.get(current_user.id)
-        except UserKeyError:
-            return None
-    return None
+class KeyRingService:
+    """Фасад к хранилищу ключей пользователей.
+
+    Единый интерфейс независимо от режима:
+      * keyring_enabled=True → делегирует в изолированный key-ring-процесс (IPC);
+      * keyring_enabled=False → локальный `UserKeyStore` + crypto (фолбэк/тесты).
+
+    Безопасность: НИ ОДИН метод этого фасада не возвращает открытый user_key
+    в основной процесс (кроме единственной санкционированной операции
+    `raw_for_client_cert`, которая отдаёт ключ для немедленного встраивания
+    в PKCS#12, уходящий клиенту). Наружу идут только результаты: пароль
+    аккаунта, готовый cipher пароля/ключа.
+    """
+
+    def __init__(
+        self,
+        settings: AppSettings,
+        client: KeyRingClient | None,
+        store: UserKeyStore,
+    ) -> None:
+        self._settings = settings
+        self._client = client
+        self._store = store
+        # «Висящие» сгенерированные ключи для регистрации (локальный режим).
+        self._local_pending: dict[str, str] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return self._client is not None and self._client.enabled
+
+    @property
+    def public_key_pem(self) -> str:
+        return self._store.public_key_pem
+
+    # -- регистрация (до создания user_id) ----------------------------------
+
+    def prepare_register(self, wrapped_b64: str | None, password: str) -> tuple[str, str]:
+        """Подготовить ключ для регистрации: вернуть (pending_token, key_cipher).
+
+        Если передан зашифрованный клиентский ключ (X-VFS-Key) — он
+        RSA-расшифровывается и используется; иначе генерируется новый. Ключ
+        сохраняется в хранилище под токеном, безопасный key_cipher возвращается
+        для записи в БД. Привязка к user_id — через `bind_user`.
+        """
+        if self.enabled and self._client is not None:
+            if wrapped_b64:
+                return self._client.register_prepare(wrapped_b64, password)
+            return self._client.generate_key(password)
+        if wrapped_b64:
+            user_key = self._store.decrypt(wrapped_b64)
+        else:
+            user_key = crypto.generate_user_key()
+        import secrets as _secrets
+
+        token = _secrets.token_urlsafe(24)
+        self._local_pending[token] = user_key
+        key_cipher = crypto.wrap_user_key(user_key, password)
+        return token, key_cipher
+
+    def bind_user(self, pending_token: str, user_id: int) -> None:
+        """Перенести подготовленный при регистрации ключ на user_id."""
+        if self.enabled and self._client is not None:
+            self._client.bind_user(pending_token, user_id)
+            return
+        user_key = self._local_pending.pop(pending_token, None)
+        if not user_key:
+            raise UserKeyError("неизвестный токен генерации ключа")
+        self._store.set(user_id, user_key)
+
+    # -- приём ключа от клиента (X-VFS-Key) ---------------------------------
+
+    def submit_wrapped(self, user_id: int, wrapped_b64: str) -> None:
+        """Передать зашифрованный (RSA) user_key в хранилище."""
+        if self.enabled and self._client is not None:
+            self._client.receive_key(user_id, wrapped_b64)
+            return
+        self._store.receive(user_id, wrapped_b64)
+
+    def unwrap_store(self, user_id: int, key_cipher: str, password: str) -> None:
+        """Восстановить ключ из key_cipher паролем и сохранить (WebDAV Basic)."""
+        if self.enabled and self._client is not None:
+            self._client.unwrap_store(user_id, key_cipher, password)
+            return
+        user_key = crypto.unwrap_user_key(key_cipher, password)
+        self._store.set(user_id, user_key)
+
+    def set_from_master(self, user_id: int, key_cipher: str, master_key: str) -> None:
+        """Восстановить ключ серверным master-key и сохранить (WebDAV mTLS)."""
+        if self.enabled and self._client is not None:
+            self._client.set_from_master(user_id, key_cipher, master_key)
+            return
+        user_key = crypto.decrypt_node_password(key_cipher, master_key)
+        self._store.set(user_id, user_key)
+
+    def has_key(self, user_id: int) -> bool:
+        if self.enabled and self._client is not None:
+            return self._client.has_key(user_id)
+        return self._store.get(user_id) is not None
+
+    # -- крипто-операции (результат — пароль/cipher, без открытого ключа) ---
+
+    def decrypt_account_password(self, user_id: int, account_id: int) -> str:
+        if self.enabled and self._client is not None:
+            return self._client.decrypt_account_password(user_id, account_id)
+        user_key = self._store.get(user_id)
+        if not user_key:
+            raise UserKeyError("нет актуального ключа пользователя")
+        account = app_state.db.account(account_id, user_id) if app_state.db else None
+        if account is None:
+            raise UserKeyError(f"аккаунт не найден: {account_id}")
+        if not account.password_cipher:
+            return ""
+        return crypto.decrypt_account_password(account.password_cipher, user_key)
+
+    def encrypt_account_password(self, user_id: int, plain: str) -> str:
+        if self.enabled and self._client is not None:
+            return self._client.encrypt_account_password(user_id, plain)
+        user_key = self._store.get(user_id)
+        if not user_key:
+            raise UserKeyError("нет актуального ключа пользователя")
+        return crypto.encrypt_account_password(plain, user_key)
+
+    def decrypt_cipher(self, user_id: int, cipher_b64: str) -> str:
+        if self.enabled and self._client is not None:
+            return self._client.decrypt_cipher(user_id, cipher_b64)
+        user_key = self._store.get(user_id)
+        if not user_key:
+            raise UserKeyError("нет актуального ключа пользователя")
+        return crypto.decrypt_account_password(cipher_b64, user_key)
+
+    # -- оборачивание/генерация (KEK) --------------------------------------
+
+    def wrap_key(self, user_id: int, password: str) -> str:
+        if self.enabled and self._client is not None:
+            return self._client.wrap_key(user_id, password)
+        return crypto.wrap_user_key(self._store.get(user_id), password)
+
+    def rewrap_from_old(
+        self, user_id: int, old_key_cipher: str, old_password: str, new_password: str
+    ) -> str:
+        """Смена пароля: развернуть ключ старым паролем, обернуть новым."""
+        if self.enabled and self._client is not None:
+            return self._client.rewrap_from_old(
+                user_id, old_key_cipher, old_password, new_password
+            )
+        user_key = crypto.unwrap_user_key(old_key_cipher, old_password)
+        self._store.set(user_id, user_key)
+        return crypto.wrap_user_key(user_key, new_password)
+
+    def reset_key(self, user_id: int, new_password: str) -> str:
+        """Сброс пароля: новый ключ + перешифровка паролей + вернуть key_cipher.
+
+        В режиме key-ring перешифровка паролей аккаунтов выполняется внутри
+        процесса (по старому ключу, если он ещё в кэше). В локальном фолбэке
+        (key-ring выключен) перешифровка не выполняется — пароли аккаунтов
+        клиент введёт заново.
+        """
+        if self.enabled and self._client is not None:
+            return self._client.reset_key(user_id, new_password)
+        new_user_key = crypto.generate_user_key()
+        self._store.set(user_id, new_user_key)
+        return crypto.wrap_user_key(new_user_key, new_password)
+
+    def drop(self, user_id: int) -> None:
+        """Забыть ключ пользователя (выход, бан, удаление аккаунта)."""
+        if self.enabled and self._client is not None:
+            self._client.drop(user_id)
+            return
+        self._store.drop(user_id)
+
+    def raw_for_client_cert(self, user_id: int) -> str:
+        """ЕДИНСТВЕННОЕ исключение: отдать открытый ключ для встраивания в PKCS#12.
+
+        Клиентский сертификат (mTLS) обязан содержать user_key владельца,
+        поэтому ключ возвращается один раз для немедленного упаковывания
+        в .p12-файл, уходящий клиенту. Нигде больше не используется.
+        """
+        if self.enabled and self._client is not None:
+            return self._client.export_raw(user_id)
+        user_key = self._store.get(user_id)
+        if not user_key:
+            raise UserKeyError("нет актуального ключа пользователя")
+        return user_key
+
+
+def _get_keyring_service() -> KeyRingService:
+    """Вернуть общий фасад key-ring (создаёт локальный стора-фолбэк при первом обращении)."""
+    if app_state.keyring_store is None:
+        settings = app_state.settings or AppSettings()
+        app_state.keyring_store = get_user_key_store(settings)
+    return KeyRingService(
+        settings=app_state.settings or AppSettings(),
+        client=app_state.keyring_client,
+        store=app_state.keyring_store,
+    )
+
+
+KeyRingServiceDep = Annotated[KeyRingService, Depends(_get_keyring_service)]
 
 
 def _retry_params(settings: AppSettings) -> tuple[int, float]:
@@ -74,27 +255,27 @@ def _retry_params(settings: AppSettings) -> tuple[int, float]:
 
 
 def _make_driver_factory(
-    settings: AppSettings, user_key: str | None
+    settings: AppSettings, user_id: int
 ) -> Callable[[Account], StorageDriver]:
     """Фабрика драйверов хранилища для конкретного пользователя.
 
     Создаёт драйвер нужного типа для аккаунта, расшифровывая его пароль
-    ключом пользователя (user_key). Менеджер и кэш драйверов не знают о
-    user_key — изоляция слоя БД от хранилищ.
+    через key-ring (user_key в основной процесс не попадает). Менеджер и
+    кэш драйверов не знают о ключах — изоляция слоя БД от хранилищ.
     """
     op_retries, retry_delay = _retry_params(settings)
     proxy_url = settings.proxy_nginx_url
+    service = _get_keyring_service()
 
     def factory(account: Account) -> StorageDriver:
         password = ""
         if account.password_cipher:
-            if not user_key:
+            try:
+                password = service.decrypt_cipher(user_id, account.password_cipher)
+            except UserKeyError:
                 raise StorageError(
                     "Отсутствует ключ пользователя для расшифровки пароля аккаунта"
                 )
-            password = crypto.decrypt_account_password(
-                account.password_cipher, user_key
-            )
         return build_driver(
             account, password, settings.chunk_size, settings.storage_timeouts,
             op_retries=op_retries, retry_delay=retry_delay, proxy_url=proxy_url,
@@ -128,36 +309,35 @@ def _make_public_driver_factory(
 
 
 def get_storage_manager(
+    current_user: CurrentUser,
     settings: SettingsDep,
     db: Annotated[Database, Depends(get_db)],
-    user_key: Annotated[str | None, Depends(_optional_user_key)] = None,
+    service: KeyRingServiceDep,
 ) -> StorageManager:
-    return build_storage_manager(settings, db, user_key)
+    return build_storage_manager(settings, db, current_user.id, service)
 
 
 def build_storage_manager(
-    settings: AppSettings, db: Database, user_key: str | None
+    settings: AppSettings, db: Database, user_id: int, service: KeyRingServiceDep = None
 ) -> StorageManager:
     """Построить StorageManager для пользователя без HTTP-контекста.
 
-    Используется и в DI (`get_storage_manager`), и в фоновых задачах,
-    где `user_key` захватывается в момент приёма запроса и пробрасывается
-    явно (в HTTP-контексте его нет).
+    Используется и в DI (`get_storage_manager`), и в фоновых задачах.
+    Фабрика драйверов расшифровывает пароли аккаунтов через key-ring по
+    `user_id` (открытый ключ в основной процесс не попадает). Менеджер и
+    кэш драйверов разделены по пользователю (по user_id), а не по хэшу ключа.
     """
-    cache_key = (
-        "user:" + hashlib.sha256(user_key.encode("utf-8")).hexdigest()
-        if user_key
-        else "anonymous"
-    )
-    cache = app_state.driver_caches.get(cache_key)
+    if service is None:
+        service = _get_keyring_service()
+    cache = app_state.driver_caches.get(user_id)
     op_retries, retry_delay = _retry_params(settings)
-    factory = _make_driver_factory(settings, user_key)
+    factory = _make_driver_factory(settings, user_id)
     if cache is None:
-        # Фабрика драйверов: расшифровывает пароль аккаунта ключом пользователя
+        # Фабрика драйверов: расшифровывает пароль аккаунта через key-ring
         # и возвращает экземпляр нужного драйвера. Менеджер и кэш не знают
-        # о user_key — изоляция слоя БД от хранилищ.
+        # о ключах — изоляция слоя БД от хранилищ.
         cache = DriverCache(factory)
-        app_state.driver_caches[cache_key] = cache
+        app_state.driver_caches[user_id] = cache
     return StorageManager(
         db=db,
         chunk_size=settings.chunk_size,
@@ -196,39 +376,61 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 def get_current_user_key(
     current_user: CurrentUser,
-    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
+    service: KeyRingServiceDep,
     x_vfs_key: Annotated[str | None, Header()] = None,
-) -> str:
-    """Вернуть ключ пользователя (из кэша или заголовка X-VFS-Key).
+) -> KeyRingService:
+    """Вернуть службу ключей, гарантируя наличие ключа пользователя.
 
     Заголовок `X-VFS-Key` содержит user_key, зашифрованный открытым
-    ключом сервера (RSA-OAEP). Ключ никогда не сохраняется в БД.
+    ключом сервера (RSA-OAEP), — он уходит напрямую в key-ring, открытый ключ
+    в основной процесс не попадает. Если актуального ключа нет и заголовок
+    не передан — ошибка 400.
     """
-    key = store.get(current_user.id)
-    if key is not None:
-        return key
-    if not x_vfs_key:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Требуется заголовок X-VFS-Key (ключ пользователя)",
-        )
-    try:
-        store.receive(current_user.id, x_vfs_key)
-    except UserKeyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        ) from exc
-    key = store.get(current_user.id)
-    if key is None:
+    if not service.has_key(current_user.id):
+        if not x_vfs_key:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Требуется заголовок X-VFS-Key (ключ пользователя)",
+            )
+        try:
+            service.submit_wrapped(current_user.id, x_vfs_key)
+        except UserKeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+    if not service.has_key(current_user.id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Не удалось получить ключ пользователя",
         )
-    return key
+    return service
 
 
-CurrentUserKey = Annotated[str, Depends(get_current_user_key)]
+CurrentUserKey = Annotated[KeyRingService, Depends(get_current_user_key)]
+
+
+def _optional_user_key(
+    current_user: CurrentUser,
+    service: KeyRingServiceDep,
+    x_vfs_key: Annotated[str | None, Header()] = None,
+) -> KeyRingService | None:
+    """Вернуть службу ключей, если ключ пользователя доступен (или передан в заголовке).
+
+    Аналог `CurrentUserKey`, но не требующий ключа: используется в операциях,
+    где отсутствие ключа допустимо (закачка файла — если ключа нет, пароли
+    аккаунтов расшифровать нельзя, и загрузка упадёт позже на драйвере).
+    """
+    if service.has_key(current_user.id):
+        return service
+    if x_vfs_key:
+        try:
+            service.submit_wrapped(current_user.id, x_vfs_key)
+        except UserKeyError:
+            return None
+        if service.has_key(current_user.id):
+            return service
+    return None
 
 
 def require_admin_user(current_user: CurrentUser) -> User:
@@ -250,14 +452,16 @@ class _AppState:
     def __init__(self) -> None:
         self.settings: AppSettings | None = None
         self.db: Database | None = None
-        # Кэш драйверов хранилищ, раздельный по пользователю (по хэшу user_key).
-        self.driver_caches: dict[str, DriverCache] = {}
+        # Кэш драйверов хранилищ, раздельный по пользователю (по user_id).
+        self.driver_caches: dict[int, DriverCache] = {}
         # Прокси-транспорт («Ворота») — ОБЩИЙ для всех пользователей.
         self.proxy_transport: ProxyTransport | None = None
         # Изолированный worker-процесс для операций с частями файлов.
         self.chunk_worker: ChunkWorkerClient | None = None
         # Изолированный key-ring-процесс: хранитель user_key и расшифровки паролей.
         self.keyring_client: KeyRingClient | None = None
+        # Локальный фолбэк хранилища ключей (когда key-ring выключен/в тестах).
+        self.keyring_store: UserKeyStore | None = None
         # Ограниченный пул потоков для фоновых задач загрузки файлов.
         # Ограничивает число параллельных воркеров (см. upload_workers),
         # чтобы не исчерпать пул соединений к БД и хранилищам.

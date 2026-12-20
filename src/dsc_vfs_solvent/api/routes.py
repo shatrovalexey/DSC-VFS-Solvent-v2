@@ -16,13 +16,13 @@ from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 
-from dsc_vfs_solvent import auth, crypto
-from dsc_vfs_solvent import ratelimit
-from dsc_vfs_solvent.log import get_logger
+from dsc_vfs_solvent import auth, crypto, ratelimit
 from dsc_vfs_solvent.api.deps import (
     AdminUser,
     CurrentUser,
     CurrentUserKey,
+    KeyRingService,
+    KeyRingServiceDep,
     SettingsDep,
     _optional_user_key,
     app_state,
@@ -47,18 +47,18 @@ from dsc_vfs_solvent.api.schemas import (
     BulkResult,
     ChangePasswordRequest,
     DeleteAccountRequest,
+    FileMove,
     FileNodeOut,
     FileOut,
+    FolderCreate,
+    FolderMove,
+    FolderOut,
+    FolderRename,
     Login2faRequest,
     LoginRequest,
     LoginStep1Response,
     MessageResponse,
-    FolderCreate,
-    FileMove,
-    FolderMove,
-    FolderOut,
     PathResolveOut,
-    FolderRename,
     PublicKeyResponse,
     RegisterRequest,
     ResetPasswordRequest,
@@ -72,8 +72,9 @@ from dsc_vfs_solvent.api.schemas import (
 )
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
+from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.models import Account, FileItem, Folder, User
-from dsc_vfs_solvent.storage.base import StorageError, StorageDriver
+from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
 from dsc_vfs_solvent.storage.factory import ALL_DRIVERS, build_driver
 from dsc_vfs_solvent.storage.manager import StorageManager
 
@@ -109,7 +110,7 @@ def register(
     limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
-    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
+    svc: KeyRingServiceDep,
     x_vfs_key: Annotated[str | None, Header()] = None,
 ) -> AuthResponse:
     """Регистрация по e-mail. На почту отправляется код подтверждения.
@@ -119,14 +120,15 @@ def register(
     check_auth_rate(limiter, f"register:{request.client.host if request.client else '?'}")
     # Дополнительный лимит по e-mail: нельзя заваливать один адрес кодами.
     check_auth_rate(limiter, f"register-mail:{payload.username.strip().lower()}")
-    user_key: str | None = None
-    if x_vfs_key:
-        try:
-            user_key = store.decrypt(x_vfs_key)
-        except UserKeyError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        user = auth.register(db, settings, payload.username, payload.password, user_key=user_key)
+        pending_token, key_cipher = svc.prepare_register(
+            x_vfs_key, payload.password
+        )
+    except UserKeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        user = auth.register(db, settings, payload.username, payload.password, key_cipher=key_cipher)
+        svc.bind_user(pending_token, user.id)
         # Токен не выдаём до подтверждения e-mail.
         return AuthResponse(token="", user=UserOut.model_validate(user))
     except auth.AuthError as exc:
@@ -162,10 +164,11 @@ def change_password(
     payload: ChangePasswordRequest,
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
+    svc: KeyRingServiceDep,
 ) -> MessageResponse:
     """Сменить пароль текущего пользователя."""
     try:
-        auth.change_password(db, current_user.id, payload.old_password, payload.new_password)
+        auth.change_password(db, current_user.id, payload.old_password, payload.new_password, svc)
     except auth.AuthError as exc:
         raise _auth_fail(exc) from exc
     return MessageResponse(message="Пароль изменён")
@@ -177,15 +180,13 @@ def forgot_password(
     payload: ResetPasswordRequest,
     limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
-    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
+    svc: KeyRingServiceDep,
     settings: SettingsDep,
-    x_vfs_key: Annotated[str | None, Header()] = None,
 ) -> MessageResponse:
     """Восстановление пароля: сервер генерирует случайный пароль и шлёт на e-mail.
 
-    Если передан заголовок X-VFS-Key со старым ключом пользователя
-    (сохранённый клиентом user_key), пароли аккаунтов хранилищ будут
-    перешифрованы новым ключом и не потеряются.
+    Перешифровка паролей аккаунтов выполняется внутри key-ring при наличии
+    у пользователя актуального ключа.
     """
     check_auth_rate(limiter, f"forgot:{request.client.host if request.client else '?'}")
     # Дополнительный лимит по e-mail: один адрес нельзя заваливать сбросами.
@@ -193,14 +194,7 @@ def forgot_password(
         limiter,
         f"forgot-mail:{payload.username.strip().lower()}",
     )
-    old_user_key: str | None = None
-    if x_vfs_key:
-        # Перешифровка паролей возможна только с корректным старым ключом.
-        try:
-            old_user_key = store.decrypt(x_vfs_key)
-        except UserKeyError:
-            old_user_key = None
-    auth.reset_password(db, settings, payload.username, old_user_key=old_user_key)
+    auth.reset_password(db, settings, payload.username, svc)
     return MessageResponse(message="Если e-mail зарегистрирован, новый пароль отправлен")
 
 
@@ -210,7 +204,7 @@ def delete_my_account(
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
     manager: Annotated[StorageManager, Depends(get_storage_manager)],
-    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
+    svc: KeyRingServiceDep,
 ) -> MessageResponse:
     """Снять регистрацию: уничтожить файлы и удалить аккаунт.
 
@@ -231,7 +225,7 @@ def delete_my_account(
         for item in db.list_files(current_user.id, limit=10_000):
             try:
                 manager.purge(item.id, user_id=current_user.id)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 # Не бросаем 400 — аккаунт удаляем всё равно, но не молчим:
                 # логируем с полным исключением и запоминаем файл.
                 log.error(
@@ -241,7 +235,7 @@ def delete_my_account(
                 )
                 failed.append(item.id)
         auth.delete_account(db, current_user.id)
-        store.drop(current_user.id)
+        svc.drop(current_user.id)
     except auth.AuthError as exc:
         raise _auth_fail(exc) from exc
 
@@ -262,7 +256,7 @@ def login(
     limiter: Annotated[ratelimit.RateLimiter, Depends(get_auth_limiter)],
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
-) -> Union[AuthResponse, LoginStep1Response]:
+) -> AuthResponse | LoginStep1Response:
     """Вход.
 
     В dev (APP_ENV=dev) — выдаёт токен сразу (2FA отключена). В prod —
@@ -318,12 +312,12 @@ def logout(
     current_user: CurrentUser,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
     db: Annotated[Database, Depends(get_db)],
-    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
+    svc: KeyRingServiceDep,
 ) -> MessageResponse:
     if credentials:
         db.revoke_token(auth.hash_token(credentials.credentials))
     # При выходе забываем ключ пользователя на сервере.
-    store.drop(current_user.id)
+    svc.drop(current_user.id)
     return MessageResponse(message="Выход выполнен")
 
 
@@ -343,13 +337,13 @@ def public_key(
 @router.post("/auth/key", response_model=MessageResponse)
 def submit_key(
     current_user: CurrentUser,
-    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
+    svc: KeyRingServiceDep,
     x_vfs_key: Annotated[str | None, Header()] = None,
 ) -> MessageResponse:
     """Передать зашифрованный ключ пользователя на сервер.
 
     Ключ шифруется открытым ключом сервера (RSA-OAEP), передаётся
-    в заголовке X-VFS-Key, расшифровывается и кэшируется в памяти.
+    в заголовке X-VFS-Key и передаётся в key-ring в зашифрованном виде.
     """
     if not x_vfs_key:
         raise HTTPException(
@@ -357,7 +351,7 @@ def submit_key(
             detail="Требуется заголовок X-VFS-Key",
         )
     try:
-        store.receive(current_user.id, x_vfs_key)
+        svc.submit_wrapped(current_user.id, x_vfs_key)
     except UserKeyError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return MessageResponse(message="Ключ принят")
@@ -385,7 +379,7 @@ def admin_ban_user(
     user_id: int,
     admin: AdminUser,
     db: Annotated[Database, Depends(get_db)],
-    store: Annotated[UserKeyStore, Depends(get_user_key_store)],
+    svc: KeyRingServiceDep,
 ) -> MessageResponse:
     """Забанить пользователя (только администратор). Нельзя банить админа."""
     user = db.get(User, user_id)
@@ -400,7 +394,7 @@ def admin_ban_user(
             status_code=400, detail="Нельзя забанить самого себя"
         )
     db.set_user_banned(user_id, banned=True)
-    store.drop(user_id)
+    svc.drop(user_id)
     return MessageResponse(message=f"Пользователь {user.username} забанен")
 
 
@@ -669,7 +663,7 @@ def list_accounts(
 def create_account(
     payload: AccountCreate,
     current_user: CurrentUser,
-    user_key: CurrentUserKey,
+    svc: CurrentUserKey,
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
 ) -> Account:
@@ -683,7 +677,7 @@ def create_account(
         host=payload.host,
         port=payload.port,
         login=payload.login,
-        password_cipher=crypto.encrypt_account_password(payload.password, user_key),
+        password_cipher=svc.encrypt_account_password(current_user.id, payload.password),
         path=payload.path,
         enabled=payload.enabled,
     )
@@ -725,7 +719,7 @@ def update_account(
     account_id: int,
     payload: AccountUpdate,
     current_user: CurrentUser,
-    user_key: CurrentUserKey,
+    svc: CurrentUserKey,
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
 ) -> Account:
@@ -748,8 +742,8 @@ def update_account(
         if "password" in data:
             new_password = data["password"]
             if new_password is not None:
-                account.password_cipher = crypto.encrypt_account_password(
-                    new_password, user_key
+                account.password_cipher = svc.encrypt_account_password(
+                    current_user.id, new_password
                 )
         if "password" in data:
             data.pop("password")
@@ -768,8 +762,8 @@ def update_account(
         # Effective password: новый, если передан; иначе расшифровываем текущий.
         driver_password = new_password
         if driver_password is None and account is not None:
-            driver_password = crypto.decrypt_account_password(
-                account.password_cipher, user_key
+            driver_password = svc.decrypt_cipher(
+                current_user.id, account.password_cipher
             )
         try:
             _prepare_account_driver(
@@ -893,7 +887,7 @@ async def upload_file(
     current_user: CurrentUser,
     settings: SettingsDep,
     file: UploadFile = File(...),
-    user_key: Annotated[str | None, Depends(_optional_user_key)] = None,
+    svc: Annotated[KeyRingService | None, Depends(_optional_user_key)] = None,
     replication: str = Query(default="low", description="Уровень репликации: low/medium/high"),
     folder: str = Query(default="", description="Папка для сохранения файла (пусто — корень)"),
 ) -> UploadAccepted:
@@ -933,7 +927,6 @@ async def upload_file(
         _process_upload,
         task.id,
         current_user.id,
-        user_key,
         replication,
         folder,
     )
@@ -955,7 +948,7 @@ def _tmp_path(settings: SettingsDep, task_id: int) -> Path:
 
 
 def _process_upload(
-    task_id: int, user_id: int, user_key: str | None, replication: str, folder: str = ""
+    task_id: int, user_id: int, replication: str, folder: str = ""
 ) -> None:
     from dsc_vfs_solvent.settings import AppSettings
 
@@ -964,7 +957,7 @@ def _process_upload(
     if db is None:
         return
     src = _tmp_path(settings, task_id)
-    manager = build_storage_manager(settings, db, user_key)
+    manager = build_storage_manager(settings, db, user_id)
     broker = get_upload_event_broker()
 
     def _emit(status: str, **extra) -> None:
@@ -1065,7 +1058,7 @@ async def stream_upload_task(
             while True:
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=30)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     # Таймаут — отдаём heartbeat, чтобы соединение не закрыли.
                     yield ": keep-alive\n\n"
                     continue

@@ -83,9 +83,9 @@ def test_basic_auth_restores_user_key_independent_of_web(client, user):
     from dsc_vfs_solvent.api.webdav_routes import WebDAVDispatch
 
     # Пользователь не передал X-VFS-Key — только Basic-пароль.
-    d = WebDAVDispatch(app_state.db, app_state.settings, None, 0, "")
+    d = WebDAVDispatch(app_state.db, app_state.settings, 0, "")
     basic = "Basic " + base64.b64encode(f"{user['email']}:secret-pass-123".encode()).decode()
     assert d._auth_basic_ok(basic) is True
     # Ключ восстановлен независимо от веб-входа → менеджер для чтения/записи готов.
-    assert d.user_key is not None
+    assert d.svc.has_key(d.user_id) is True
     assert d.manager is not None

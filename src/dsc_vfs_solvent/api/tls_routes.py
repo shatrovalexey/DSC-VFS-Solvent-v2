@@ -26,6 +26,7 @@ from dsc_vfs_solvent.api.schemas import (
     ClientCertOut,
 )
 from dsc_vfs_solvent.db import Database
+from dsc_vfs_solvent.keyring import UserKeyError
 from dsc_vfs_solvent.mtls import MTLSStore
 
 router = APIRouter(prefix="/api", tags=["webdav"])
@@ -62,18 +63,22 @@ def certificate_status(settings: SettingsDep) -> dict:
 )
 def issue_client_cert(
     current_user: CurrentUser,
-    user_key: CurrentUserKey,
+    svc: CurrentUserKey,
     db: Annotated[Database, Depends(get_db)],
     settings: SettingsDep,
     body: ClientCertIssueRequest,
 ) -> ClientCertIssued:
     """Выпустить клиентский сертификат пользователя (mTLS) и привязать user_key."""
+    try:
+        user_key_raw = svc.raw_for_client_cert(current_user.id)
+    except UserKeyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     store = MTLSStore(settings.data_dir)
     cert_path, p12_path, fingerprint = store.issue_client_cert(
-        current_user.id, user_key
+        current_user.id, user_key_raw
     )
     # user_key привязывается к сертификату, зашифрованный master-key'ом.
-    user_key_cipher = crypto.encrypt_node_password(user_key, settings.master_key)
+    user_key_cipher = crypto.encrypt_node_password(user_key_raw, settings.master_key)
     cert = db.create_client_certificate(
         current_user.id,
         fingerprint,
