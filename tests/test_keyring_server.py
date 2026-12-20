@@ -122,3 +122,41 @@ def test_decrypt_account_over_live_keyring_missing_account():
             pass
     finally:
         client.stop()
+
+
+def test_handshake_marks_ready():
+    """После start() клиент готов (handshake прошёл), healthy() == True."""
+    client = KeyRingClient(_settings(keyring_enabled=True))
+    assert client.healthy() is False  # до старта — не готов
+    client.start()
+    try:
+        assert client._ready is True
+        assert client.healthy() is True
+    finally:
+        client.stop()
+    assert client.healthy() is False  # после остановки — не готов
+
+
+def test_auto_restart_after_process_death():
+    """При падении процесса следующая команда перезапускает key-ring.
+
+    Убиваем процесс напрямую; следующий запрос должен восстановить рабочий
+    канал через `_restart` (процесс пересоздаётся, команда выполняется).
+    """
+    client = KeyRingClient(_settings(keyring_enabled=True))
+    client.start()
+    old_proc = client._process
+    assert old_proc is not None and old_proc.pid is not None
+    # Имитируем падение: процесс завершается сам по себе.
+    old_proc.terminate()
+    old_proc.join(timeout=3)
+    # Следующая команда обязана перезапустить процесс и ответить корректно
+    # (без ключа has_key → False), а не выбросить «key-ring недоступен».
+    result = client.has_key(7)
+    assert result is False
+    new_proc = client._process
+    assert new_proc is not None and new_proc.is_alive()
+    # Это действительно новый процесс (другой pid/не тот же).
+    assert new_proc.pid != old_proc.pid
+    assert client.healthy() is True
+    client.stop()

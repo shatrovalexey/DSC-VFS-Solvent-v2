@@ -63,7 +63,13 @@ OP_RESET_KEY = "reset_key"
 OP_EXPORT_RAW = "export_raw"
 OP_HAS_KEY = "has_key"
 OP_DROP = "drop"
+OP_PING = "ping"
 OP_SHUTDOWN = "shutdown"
+
+# Таймауты IPC (секунды): готовность к старте (handshake) и ожидание ответа
+# на запрос. Слишком долгий ответ считается зависанием процесса.
+KEYRING_START_TIMEOUT = 10.0
+KEYRING_RECV_TIMEOUT = 15.0
 
 
 class KeyRingServer:
@@ -99,6 +105,10 @@ class KeyRingServer:
                     self.conn.send({"error": "некорректное сообщение"})
                     continue
                 op = msg.get("op")
+                if op == OP_PING:
+                    # Handshake: сервер готов после инициализации БД/RSA.
+                    self.conn.send({"ok": True})
+                    continue
                 if op == OP_SHUTDOWN:
                     self._running = False
                     self.conn.send({"ok": True})
@@ -290,13 +300,21 @@ class KeyRingClient:
         self.settings = settings
         self._process: mp.Process | None = None
         self._conn: mp.connection.Connection | None = None
+        # Прошёл ли handshake: процесс поднялся и готов принимать команды.
+        self._ready = False
 
     @property
     def enabled(self) -> bool:
         return bool(self.settings.keyring_enabled)
 
     def start(self) -> None:
-        """Запустить key-ring-процесс (если включён и ещё не запущен)."""
+        """Запустить key-ring-процесс (если включён и ещё не запущен).
+
+        После запуска процесса выполняется handshake (OP_PING): ожидание
+        готовности до `KEYRING_START_TIMEOUT`. Если процесс не поднялся за это
+        время — считается недоступным (`healthy() == False`), и операции через
+        IPC временно невозможны (до повторного `start`/`_restart`).
+        """
         if not self.enabled or self._process is not None:
             return
         parent_conn, child_conn = mp.Pipe(duplex=True)
@@ -311,6 +329,37 @@ class KeyRingClient:
         self._process = proc
         self._conn = parent_conn
         log.info("Key-ring-процесс запущен (pid=%s)", proc.pid)
+        try:
+            self._handshake()
+        except UserKeyError as exc:
+            # Не готов к приёму команд: помечаем недоступным, не бросаем наружу
+            # (вызывающий bootstrap не должен падать из-за keyring).
+            log.error("Key-ring не ответил на handshake: %s", exc)
+            self._ready = False
+
+    def _handshake(self) -> None:
+        """Дождаться готовности процесса (OP_PING), выставить `_ready`."""
+        if not self.enabled or self._conn is None:
+            self._ready = False
+            return
+        self._conn.send({"op": OP_PING})
+        if not self._conn.poll(KEYRING_START_TIMEOUT):
+            self._ready = False
+            raise UserKeyError("таймаут ожидания готовности key-ring")
+        result = self._conn.recv()
+        if isinstance(result, dict) and "error" in result:
+            self._ready = False
+            raise UserKeyError(result["error"])
+        self._ready = True
+
+    def healthy(self) -> bool:
+        """Жив ли процесс и прошёл ли handshake (готов принимать команды)."""
+        return (
+            self.enabled
+            and self._ready
+            and self._process is not None
+            and self._process.is_alive()
+        )
 
     def stop(self) -> None:
         conn, proc = self._conn, self._process
@@ -325,20 +374,57 @@ class KeyRingClient:
             proc.join(timeout=2)
         self._conn = None
         self._process = None
+        self._ready = False
+
+    def _restart(self) -> None:
+        """Перезапустить key-ring-процесс (если включён).
+
+        Вызывается при падении/зависании процесса, чтобы восстановить
+        работоспособность без перезапуска всего приложения.
+        """
+        if self.enabled:
+            self.stop()
+            self.start()
 
     def _dispatch(self, op: str, payload: dict) -> dict:
-        if self.enabled and self._conn is not None:
-            try:
-                self._conn.send({"op": op, **payload})
-                result = self._conn.recv()
-                if isinstance(result, dict) and "error" in result:
-                    raise UserKeyError(result["error"])
-                return result or {"ok": True}
-            except UserKeyError:
-                raise
-            except (OSError, EOFError) as exc:
-                raise UserKeyError(f"key-ring недоступен: {exc}") from exc
-        raise UserKeyError("key-ring выключен")
+        """Отправить команду и вернуть результат; при сбое — авто-перезапуск.
+
+        Если процесс недоступен/завис — один раз перезапускается и повторяет
+        запрос. Если и после перезапуска команда не выполнилась — бросается
+        `UserKeyError`.
+        """
+        if not self.enabled:
+            raise UserKeyError("key-ring выключен")
+        if self._conn is not None and self._process is not None and not self.healthy():
+            self._restart()
+        if self._conn is None:
+            raise UserKeyError("key-ring не запущен")
+        try:
+            self._conn.send({"op": op, **payload})
+            return self._recv_ok()
+        except UserKeyError:
+            raise
+        except (OSError, EOFError) as exc:
+            # Канал сломан — пробуем перезапустить один раз.
+            self._restart()
+            if self._conn is not None:
+                try:
+                    self._conn.send({"op": op, **payload})
+                    return self._recv_ok()
+                except UserKeyError:
+                    raise
+                except (OSError, EOFError) as exc2:
+                    raise UserKeyError(f"key-ring недоступен: {exc2}") from exc2
+            raise UserKeyError(f"key-ring недоступен: {exc}") from exc
+
+    def _recv_ok(self) -> dict:
+        """Прочитать ответ с таймаутом; вернуть dict без поля 'error'."""
+        if not self._conn.poll(KEYRING_RECV_TIMEOUT):
+            raise UserKeyError("key-ring не отвечает (таймаут)")
+        result = self._conn.recv()
+        if isinstance(result, dict) and "error" in result:
+            raise UserKeyError(result["error"])
+        return result or {"ok": True}
 
     def receive_key(self, user_id: int, wrapped_b64: str) -> None:
         """Отправить зашифрованный user_key (X-VFS-Key) в key-ring."""
@@ -422,6 +508,7 @@ __all__ = [
     "OP_EXPORT_RAW",
     "OP_GENERATE",
     "OP_HAS_KEY",
+    "OP_PING",
     "OP_RECEIVE_KEY",
     "OP_RESET_KEY",
     "OP_REWRAP_FROM_OLD",
