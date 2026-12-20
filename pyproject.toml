@@ -48,3 +48,12 @@ dsc_vfs_solvent = ["py.typed", "web/*.html", "web/dist/*"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.pytest.ini_options]
+markers = [
+    "e2e: интеграционные тесты драйверов против реальных серверов (FTP/FTPS/SFTP/IMAP/WebDAV)",
+]
+# По умолчанию e2e-тесты (реальные серверы) не запускаются: они требуют живых
+# внешних хранилищ и живут в tests/credentials.json (gitignored). Запуск:
+#     pytest -m e2e
+addopts = "-m 'not e2e'"
