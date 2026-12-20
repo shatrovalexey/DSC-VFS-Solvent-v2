@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Self
 
+from dsc_vfs_solvent.hooks import hooks
 from dsc_vfs_solvent.log import get_logger
 from dsc_vfs_solvent.models import Account
 
@@ -47,15 +48,12 @@ def open_url(
 ):
     """Открыть HTTP-запрос, при необходимости через nginx-прокси.
 
-    Общая реализация для HTTP-драйверов: при заданном `proxy_url` запрос
-    направляется через ProxyHandler, иначе — напрямую (`urlopen`).
+    Делегирует в общий реестр хуков (`hooks.http_open`): без плугина это
+    воспроизводит прежнее поведение (при заданном `proxy_url` — через
+    ProxyHandler, иначе напрямую), а внешний плугин (например, proxy) может
+    полностью заменить способ открытия запроса.
     """
-    if proxy_url:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
-        )
-        return opener.open(request, timeout=timeout)
-    return urllib.request.urlopen(request, timeout=timeout)
+    return hooks.http_open(request, timeout=timeout, proxy_url=proxy_url)
 
 
 def http_error(label: str, prefix: str, exc: Exception) -> StorageError:
