@@ -56,6 +56,3 @@ prompt.txt
 # Исходники генерации LICENSE.pdf (не коммитятся)
 LICENSE.build.cjs
 LICENSE.artifact.json
-
-# Локальный симлинк на SDK proxy-проекта (вне этого репозитория) — не коммитится
-proxy-sdk

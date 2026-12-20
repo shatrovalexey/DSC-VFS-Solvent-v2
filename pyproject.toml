@@ -33,9 +33,10 @@ dev = [
     "httpx2>=2.0",
 ]
 # Прокси-интеграция: пакет proxy_sdk (SDK к сервису «Ворота»). Опционально —
-# если сервис не используется, приложение работает без него.
+# если сервис не используется, приложение работает без него. SDK ставится из
+# git-репозитория proxy-проекта (подкаталог proxy-sdk).
 proxy = [
-    "proxy-sdk",
+    "proxy-sdk@git+ssh://git@github.com/shatrovalexey/proxy-solvent.git#subdirectory=proxy-sdk",
     "requests>=2.31",
 ]
 
