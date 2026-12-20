@@ -257,6 +257,33 @@
             (одно слово, без слэшей).</li>
       </ul>
 
+      <h5>Пример: Yandex Cloud Object Storage</h5>
+      <p>Для S3-совместимого хранилища <strong>Yandex Cloud Object Storage</strong>
+        заполняются:</p>
+      <ul>
+        <li><strong>Host</strong> — <code>storage.yandexcloud.net</code>; <strong>Port</strong> — <code>443</code>.</li>
+        <li><strong>Login</strong> — <code>Access key ID</code> сервисного аккаунта.</li>
+        <li><strong>Password</strong> — <code>Secret access key</code> того же сервисного аккаунта.</li>
+        <li><strong>Path</strong> — имя вашего бакета (одно слово, например <code>vfs-s3</code>).</li>
+      </ul>
+      <ol>
+        <li><strong>Сервисный аккаунт и статические ключи</strong>:
+          консоль → <strong>IAM → Сервисные аккаунты</strong> → создать (например,
+          <code>vfs-storage</code>) → в аккаунте → <strong>Ключи доступа</strong> →
+          <strong>Создать ключ доступа</strong> → тип <strong>«Статический ключ доступа»</strong>.
+          Яндекс покажет <code>Access key ID</code> и <code>Secret key</code> — запишите оба
+          (секрет показывается только один раз).</li>
+        <li><strong>Бакет</strong>: консоль → <strong>Object Storage → Бакеты</strong> →
+          <strong>Создать бакет</strong>; имя — одно слово латиницей (например, <code>vfs-s3</code>),
+          тип доступа — <strong>«Ограниченный»</strong>.</li>
+        <li><strong>Дать сервисному аккаунту доступ к бакету</strong> (иначе сохранение/чтение
+          упадут с ошибкой <code>403</code>): в бакете → <strong>Права доступа</strong> →
+          <strong>Добавить</strong> → выбрать сервисный аккаунт → роль
+          <strong><code>storage.editor</code></strong> (чтение и запись).</li>
+      </ol>
+      <p>Если при добавлении аккаунта сервер сообщает об ошибке подключения — проверьте,
+        что роль выдана на этот бакет и что секрет вписан копией без лишних пробелов.</p>
+
       <h4>SMB (Windows-шара)</h4>
       <ul>
         <li><strong>Host</strong> — IP или имя SMB-сервера (например,
