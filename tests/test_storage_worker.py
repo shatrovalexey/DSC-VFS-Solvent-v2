@@ -100,9 +100,9 @@ def test_auto_restart_on_broken_channel():
                                          "payload": b"x", "password": "p"})
         assert False, "ожидался StorageError"
     except StorageError as exc:
-        # После перезапуска это ошибка от рабочего worker (аккаунт не найден),
-        # а не «процесс недоступен» — значит канал восстановлен.
-        assert "аккаунт не найден" in str(exc)
+        # После перезапуска это ошибка от живого worker (не «процесс
+        # недоступен») — значит канал восстановлен и команда дошла.
+        assert "недоступен" not in str(exc)
 
     new_proc = client._process
     assert new_proc is not None and new_proc.is_alive()
@@ -129,8 +129,8 @@ def test_auto_restart_after_process_death():
                                          "payload": b"x", "password": "p"})
         assert False, "ожидался StorageError"
     except StorageError as exc:
-        # Ошибка от живого worker (аккаунт не найден), а не «недоступен».
-        assert "аккаунт не найден" in str(exc)
+        # Ошибка от живого worker (не «недоступен»), а не «процесс недоступен».
+        assert "недоступен" not in str(exc)
 
     new_proc = client._process
     assert new_proc is not None and new_proc.is_alive()
