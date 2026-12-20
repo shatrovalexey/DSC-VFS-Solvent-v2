@@ -408,6 +408,14 @@ class UploadTask(Base):
 
     __tablename__ = "upload_tasks"
 
+    # Составной индекс (user_id, status) под count_active_upload_tasks и
+    # выборку задач пользователя (фильтр по user_id + статус IN). Одиночные
+    # индексы на user_id/status покрывают лишь часть. Синхронизирован с
+    # миграцией 0012_query_indexes.
+    __table_args__ = (
+        Index("ix_upload_tasks_user_id_status", "user_id", "status"),
+    )
+
     # Первичный ключ задачи (task_id).
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # Владелец загрузки; при удалении пользователя задачи удаляются каскадно.
