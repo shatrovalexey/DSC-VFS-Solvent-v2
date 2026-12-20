@@ -19,7 +19,7 @@
 | 09 | [Веб-интерфейс и документация API](09-web.md) | Gulp/TypeScript, OpenAPI, Postman |
 | 10 | [Конфигурация](10-config.md) | settings.json, ключи шифрования |
 | 11 | [Лицензия](11-license.md) | Условия использования |
-| 12 | [Тестирование](12-testing.md) | pytest, фикстуры |
+| 12 | [Тестирование](12-testing.md) | pytest, mock/live драйверы, инфраструктура |
 | 13 | [История версий](13-changelog.md) | Что менялось по версиям |
 | 14 | [VK: получение access_token](14-vk-access-token.md) | Как получить токен с правом docs для драйвера VK |
 | 15 | [Подключение хранилищ: где взять данные](15-storage-credentials.md) | Данные для FTP/FTPS/SFTP/IMAP/WebDAV/S3/SMB/VK |
