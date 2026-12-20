@@ -29,6 +29,8 @@ from dsc_vfs_solvent.storage.ftps import _STOUFTPS, FTPSDriver
 from dsc_vfs_solvent.storage.imap import IMAPDriver
 from dsc_vfs_solvent.storage.s3 import S3Driver
 from dsc_vfs_solvent.storage.sftp import SFTPDriver
+from dsc_vfs_solvent.storage.smb import SMBDriver
+from dsc_vfs_solvent.storage.vk import VKDriver
 from dsc_vfs_solvent.storage.webdav import WebDAVDriver
 
 
@@ -374,6 +376,128 @@ def test_s3_store_http_error_raises(driver_s3, monkeypatch):
     _stub_s3_open_url(driver_s3, monkeypatch, [err])
     with pytest.raises(StorageError, match="S3"):
         driver_s3.store(b"data")
+
+
+# ---------------------------------------------------------------------------
+# SMB
+# ---------------------------------------------------------------------------
+
+
+def _smb_make(driver: SMBDriver, monkeypatch) -> mock.Mock:
+    """Мокировать smbclient и внедрить его в драйвер вместо прямого импорта."""
+    import smbclient
+
+    smb = mock.Mock()
+    monkeypatch.setattr(smbclient, "register_session", smb.register_session)
+    monkeypatch.setattr(smbclient, "mkdir", smb.mkdir)
+    monkeypatch.setattr(smbclient, "stat", smb.stat)
+    monkeypatch.setattr(smbclient, "open_file", smb.open_file)
+    monkeypatch.setattr(smbclient, "unlink", smb.unlink)
+    return smb
+
+
+def test_smb_store_fetch_purge(monkeypatch):
+    drv = make_driver(SMBDriver, host="host", port=445, login="u", path="share")
+    smb = _smb_make(drv, monkeypatch)
+    # Для _connect: _is_connected() вызывает smbclient.stat и ждёт успех.
+    smb.stat.return_value = True
+    fh = mock.Mock()
+    fh.__enter__ = mock.MagicMock(return_value=fh)
+    fh.__exit__ = mock.MagicMock(return_value=False)
+    data_in = b"smb-data"
+    smb.open_file.return_value = fh
+
+    assert drv.prepare() is drv
+
+    # store: _new_remote_id вызывает stat, который должен бросать («имя свободно»).
+    smb.stat.side_effect = OSError("ENOENT")
+    rid = drv.store(data_in)
+    assert rid
+
+    # fetch
+    smb.stat.side_effect = None
+    fh.read.return_value = data_in
+    assert drv.fetch(rid) == data_in
+
+    # purge
+    assert drv.purge(rid) is True
+
+
+def test_smb_no_share_raises():
+    drv = make_driver(SMBDriver, path="")
+    with pytest.raises(StorageError, match="SMB"):
+        drv._resource_url("_vfs")
+
+
+# ---------------------------------------------------------------------------
+# VK
+# ---------------------------------------------------------------------------
+
+
+def _vk_stub(driver: VKDriver, monkeypatch, responses):
+    """Подменить `_api_call` и `open_url` для VK-драйвера.
+
+    `_api_call` отвечает поочерёдно из `responses` (для docs.getUploadServer,
+    docs.save, docs.getById, docs.delete). `open_url` мокается в модуле
+    драйвера, чтобы загрузка/чтение файла шли через mock (без сети).
+    """
+    api = mock.Mock()
+    api.side_effect = responses
+    monkeypatch.setattr(driver, "_api_call", api)
+    from dsc_vfs_solvent.storage import vk as vk_mod
+
+    opener = mock.Mock()
+    opener.open.return_value = _FakeHTTPResponse(b"{}")
+    monkeypatch.setattr(vk_mod, "open_url", opener.open)
+    return api, opener
+
+
+def test_vk_store_fetch_purge(monkeypatch):
+    drv = make_driver(VKDriver, login="token", path="")
+    _api, opener = _vk_stub(drv, monkeypatch, [{"upload_url": "http://u"}])
+    data_in = b"vk-data"
+
+    # store: getUploadServer -> upload (open_url) -> docs.save id.
+    # 1) getUploadServer; 2) _api_call после upload (docs.save).
+    drv._api_call.side_effect = [
+        {"upload_url": "http://upload"},
+        [{"id": 11, "owner_id": -5}],
+    ]
+    # upload_file читает JSON из ответа open_url — отдаём {"file": ...}.
+    opener.open.return_value = _FakeHTTPResponse(b'{"file": "uploaded-stream"}')
+    rid = drv.store(data_in)
+    assert rid == "-5_11"
+
+    # fetch: getById -> url -> чтение через open_url.
+    drv._api_call.side_effect = [
+        [{"id": 11, "owner_id": -5, "url": "http://dl"}],
+    ]
+    opener.open.return_value = _FakeHTTPResponse(data_in)
+    assert drv.fetch("-5_11") == data_in
+
+    # purge: docs.delete.
+    drv._api_call.side_effect = [{"response": 1}]
+    assert drv.purge("-5_11") is True
+
+
+def test_vk_missing_token_raises():
+    drv = make_driver(VKDriver, login="", path="")
+    with pytest.raises(StorageError, match="VK"):
+        drv._connect()
+
+
+def test_vk_upload_no_file_raises(monkeypatch):
+    drv = make_driver(VKDriver, login="token", path="")
+    _vk_stub(drv, monkeypatch, [{"upload_url": "http://u"}])
+    drv._api_call.side_effect = [{"upload_url": "http://u"}, {"response": {}}]
+    with pytest.raises(StorageError, match="VK"):
+        drv.store(b"data")
+
+
+def test_vk_purge_bad_id_raises():
+    drv = make_driver(VKDriver, login="token", path="")
+    with pytest.raises(StorageError, match="VK"):
+        drv.purge("noid")
 
 
 # ---------------------------------------------------------------------------

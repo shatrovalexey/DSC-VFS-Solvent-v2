@@ -95,9 +95,9 @@ def _check_refetch_fails(driver: str, creds: dict, remote_id: str) -> None:
         _build(driver, creds, op_retries=0).prepare().fetch(remote_id)
 
 
-@pytest.mark.parametrize("driver", ["ftp", "ftps", "sftp"])
+@pytest.mark.parametrize("driver", ["ftp", "ftps", "sftp", "webdav"])
 def test_live_store_fetch_purge(driver):
-    """Реальная передача store → fetch → purge для FTP/FTPS/SFTP."""
+    """Реальная передача store → fetch → purge для FTP/FTPS/SFTP/WebDAV."""
     creds = _CREDS.get(driver)
     if not creds:
         pytest.skip(f"нет параметров подключения для '{driver}' "
