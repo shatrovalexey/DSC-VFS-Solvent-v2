@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -226,6 +226,19 @@ class Account(Base):
     timeout_connect: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # Таймаут одной операции (store/fetch/purge), секунды (0 — дефолт по типу).
     timeout_op: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Доступность аккаунта (последняя известная проверка): None — ещё не
+    # проверялся (или проверка не выполнялась), True — жив, False — найден
+    # недоступным/сбойным. Отличается от `enabled` (ручной включатель
+    # пользователя): `available` меняется автоматически фоном/при сбое и
+    # вручную через «Проверить/перепроверить». Недоступные аккаунты не
+    # выбираются при загрузке/выгрузке, независимо от `enabled`.
+    available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Момент последней проверки доступности.
+    last_checked_at: Mapped[dt.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Текст последней ошибки при проверке/сбое (причина недоступности).
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Дата и время создания записи аккаунта.
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -291,6 +304,13 @@ class FileItem(Base):
 
     __tablename__ = "file_items"
 
+    # Составной индекс (user_id, folder) — под GET /files?folder=, list_folders
+    # (DISTINCT folder) и resolve_path. Дублирует Create Index из миграции 0012,
+    # чтобы create_all и alembic давали одинаковую схему.
+    __table_args__ = (
+        Index("ix_file_items_user_id_folder", "user_id", "folder"),
+    )
+
     # Первичный ключ записи файла — непредсказуемый UUID4 (не раскрывает
     # счётчик и не позволяет перебор по идентификатору).
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=default_uid)
@@ -341,6 +361,16 @@ class FileNode(Base):
     """Часть файла, размещённая в конкретном аккаунте хранилища."""
 
     __tablename__ = "file_nodes"
+
+    # Составные индексы под чтение частей (фильтр + порядок без heap-sort):
+    #  * (file_item_id, position) — части файла в порядке position (fetch);
+    #  * (account_id, file_item_id) — все части аккаунта (перенос/балансировка).
+    # Дублируют Create Index из миграции 0012, чтобы create_all свежей БД
+    # давал ту же схему, что и alembic-апгрейд.
+    __table_args__ = (
+        Index("ix_file_nodes_file_item_id_position", "file_item_id", "position"),
+        Index("ix_file_nodes_account_id_file_item_id", "account_id", "file_item_id"),
+    )
 
     # Первичный ключ записи части.
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

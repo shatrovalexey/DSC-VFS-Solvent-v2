@@ -291,6 +291,7 @@
                   <th>Логин</th>
                   <th>Частей</th>
                   <th>Статус</th>
+                  <th>Доступность</th>
                   <th></th>
                 </tr>
               </thead>
@@ -303,7 +304,14 @@
                   <td>{{ a.nodes_count || 0 }}</td>
                   <td><span class="badge" :class="a.enabled ? 'badge--ok' : 'badge--off'">{{ a.enabled ? 'вкл' : 'выкл' }}</span></td>
                   <td>
+                    <span class="badge" :class="a.available === false ? 'badge--danger' : (a.available === true ? 'badge--ok' : 'badge--off')"
+                          :title="a.last_error || ''">
+                      {{ a.available === false ? 'недоступен' : (a.available === true ? 'доступен' : 'не проверен') }}
+                    </span>
+                  </td>
+                  <td>
                     <div class="cell-actions">
+                      <button class="btn btn--sm" @click="checkAccount(a.id)" title="Проверить/перепроверить доступность">✓</button>
                       <button class="btn btn--danger btn--sm" @click="removeAccount(a.id)" title="Удалить">✕</button>
                     </div>
                   </td>

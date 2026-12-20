@@ -11,7 +11,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import create_engine, delete, func, select, text
+from sqlalchemy import create_engine, delete, func, or_, select, text
 from sqlalchemy.engine import URL, Engine
 from sqlalchemy.exc import DBAPIError, DisconnectionError, InterfaceError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
@@ -175,6 +175,15 @@ class Database:
         При потере соединения операция повторяется.
         """
         self._retry_connection_errors(Base.metadata.create_all, self.engine)
+
+    def drop_all(self) -> None:
+        """Удалить все таблицы и индексы (полная очистка схемы).
+
+        Используется в тестах для гарантии, что схема соответствует текущим
+        моделям (drop + create), а также при сбросе базы. НЕ вызывается в
+        обычном жизненном цикле (prod) — там схему эволюционирует Alembic.
+        """
+        self._retry_connection_errors(Base.metadata.drop_all, self.engine)
 
     def ping(self) -> bool:
         """Проверить готовность БД лёгким запросом (SELECT 1).
@@ -952,6 +961,56 @@ class Database:
                 .order_by(Account.id)
             )
             return list(s.scalars(stmt))
+
+    def set_account_available(
+        self,
+        account_id: int,
+        user_id: int,
+        available: bool | None,
+        last_error: str | None = None,
+    ) -> None:
+        """Записать метку доступности аккаунта (available/last_checked_at/last_error).
+
+        Вызывается фоновой проверкой, кнопкой «Проверить/перепроверить» и при
+        сбое аккаунта во время загрузки/выгрузки. Авто-коммит через сессию.
+        """
+        now = dt.datetime.now(dt.UTC)
+        with self.session() as s:
+            account = s.get(Account, account_id)
+            if account is None or account.user_id != user_id:
+                return
+            account.available = available
+            account.last_checked_at = now
+            account.last_error = last_error
+
+    def list_accounts_needing_probe(
+        self, max_age_seconds: float
+    ) -> list[tuple[Account, int]]:
+        """Аккаунты, требующие повторной проверки доступности (для watcher).
+
+        Возвращает пары (Account, user_id) для включённых аккаунтов, чьи
+        `available` неизвестен (None) или `last_checked_at` старше
+        `max_age_seconds`. Обрабатываются только те, у кого не заполнен
+        ключ доступа (см. watcher) — здесь отбор по времени/пустоте метки,
+        чтобы фоновый проход не дёргал всё подряд каждый цикл.
+        """
+        threshold = dt.datetime.now(dt.UTC) - dt.timedelta(
+            seconds=max_age_seconds
+        )
+        with self.session() as s:
+            stmt = (
+                select(Account)
+                .where(
+                    Account.enabled.is_(True),
+                    or_(
+                        Account.available.is_(None),
+                        Account.last_checked_at.is_(None),
+                        Account.last_checked_at < threshold,
+                    ),
+                )
+                .order_by(Account.id)
+            )
+            return [(a, a.user_id) for a in s.scalars(stmt)]
 
     def count_nodes_for_account(self, account_id: int) -> int:
         """Количество частей файлов, размещённых в аккаунте."""

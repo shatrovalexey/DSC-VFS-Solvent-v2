@@ -30,10 +30,18 @@ def settings() -> AppSettings:
     return AppSettings.load()
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="session", autouse=True)
 def db(settings: AppSettings) -> Database:
-    """Подключение к тестовой базе (инициализирует структуру таблиц)."""
+    """Подключение к тестовой базе (инициализирует структуру таблиц).
+
+    Для детерминизма схема пересоздаётся с нуля (drop + create), чтобы она
+    всегда соответствовала текущим моделям: `create_all` не изменяет уже
+    существующие таблицы, поэтому добавленные колонки (например `available`)
+    были бы иначе недоступны из устаревшей схемы. Тестовая БД — выделенная
+    локальная (`db_name` из config), данные из неё не нужны между сессиями.
+    """
     database = Database(settings.database_url())
+    database.drop_all()
     database.create_all()
     return database
 

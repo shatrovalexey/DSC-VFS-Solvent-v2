@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dsc_vfs_solvent.api import routes
+from dsc_vfs_solvent.storage.base import StorageError
 
 ACC = {
     "driver": "ftp",
@@ -69,3 +70,37 @@ def test_delete_account(client, user_headers, monkeypatch):
     resp = client.delete(f"/api/accounts/{created['id']}", headers=user_headers)
     assert resp.status_code == 200, resp.text
     assert "удалён" in resp.json()["message"]
+
+
+def test_check_account_marks_available(client, user_headers, monkeypatch):
+    """«Проверить/перепроверить» при успешном prepare ставит available=True."""
+    _stub_driver(monkeypatch)
+    created = client.post("/api/accounts", json=ACC, headers=user_headers).json()
+    assert created["available"] is None  # ещё не проверялся
+
+    resp = client.post(
+        f"/api/accounts/{created['id']}/check", headers=user_headers
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["available"] is True
+    assert body["last_checked_at"] is not None
+
+
+def test_check_account_marks_unavailable(client, user_headers, monkeypatch):
+    """При сбое prepare «Проверить» ставит available=False + last_error."""
+    _stub_driver(monkeypatch)  # создание аккаунта: соединение не проверяем
+    created = client.post("/api/accounts", json=ACC, headers=user_headers).json()
+
+    def _fail(*a, **k):
+        raise StorageError("не удалось подключиться: timeout")
+
+    monkeypatch.setattr(routes, "_prepare_account_driver", _fail)
+    resp = client.post(
+        f"/api/accounts/{created['id']}/check", headers=user_headers
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["available"] is False
+    assert body["last_error"]
+    assert body["last_checked_at"] is not None

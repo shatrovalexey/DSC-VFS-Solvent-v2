@@ -69,6 +69,9 @@ interface AccountItem {
   host: string;
   login: string;
   enabled: boolean;
+  available: boolean | null;
+  last_checked_at: string | null;
+  last_error: string | null;
   nodes_count: number;
 }
 
@@ -1139,6 +1142,25 @@ createApp(
         try {
           const res = await this.api("/accounts/" + id, { method: "DELETE" });
           this.toast(res.message || "Аккаунт удалён");
+          await this.loadAccounts();
+        } catch (e) {
+          this.toast((e as Error).message, true);
+        }
+      },
+
+      async checkAccount(id: number): Promise<void> {
+        try {
+          const acc = await this.api(
+            "/accounts/" + id + "/check",
+            { method: "POST" },
+          );
+          if (acc.available === false) {
+            this.toast("Аккаунт недоступен: " + (acc.last_error || ""), true);
+          } else if (acc.available === true) {
+            this.toast("Аккаунт доступен");
+          } else {
+            this.toast("Проверка завершена");
+          }
           await this.loadAccounts();
         } catch (e) {
           this.toast((e as Error).message, true);

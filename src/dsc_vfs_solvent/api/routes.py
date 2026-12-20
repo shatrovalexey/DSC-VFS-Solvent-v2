@@ -783,6 +783,48 @@ def update_account(
     return result
 
 
+@router.post("/accounts/{account_id}/check", response_model=AccountOut)
+def check_account(
+    account_id: int,
+    current_user: CurrentUser,
+    svc: CurrentUserKey,
+    db: Annotated[Database, Depends(get_db)],
+    settings: SettingsDep,
+) -> Account:
+    """Проверить/перепроверить доступность аккаунта, обновить метку.
+
+    Авторизованный вызов: клиент передаёт user_key в X-VFS-Key, поэтому
+    пароль аккаунта можно расшифровать. Собирается драйвер, вызывается
+    `prepare()` (реальное соединение+аутентификация); результат пишется в
+    `available`/`last_checked_at`/`last_error` через `db.set_account_available`.
+    Возвращает аккаунт с обновлённой меткой.
+    """
+    account = db.account(account_id, current_user.id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="Аккаунт не найден")
+
+    try:
+        password = svc.decrypt_cipher(current_user.id, account.password_cipher) if account.password_cipher else ""
+        _prepare_account_driver(
+            account=account,
+            password=password,
+            settings=settings,
+        )
+        ok, err = True, None
+    except StorageError as exc:
+        ok, err = False, str(exc)
+    except Exception as exc:
+        ok, err = False, str(exc)
+
+    db.set_account_available(account_id, current_user.id, ok, err)
+
+    result = db.account(account_id, current_user.id)
+    if result is None:
+        raise HTTPException(status_code=500, detail="Аккаунт не найден")
+    result.nodes_count = db.count_nodes_for_account(result.id)
+    return result
+
+
 @router.delete("/accounts/{account_id}", response_model=MessageResponse)
 def delete_account(
     account_id: int,

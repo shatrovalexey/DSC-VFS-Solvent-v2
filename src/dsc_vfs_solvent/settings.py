@@ -85,6 +85,13 @@ class AppSettings(BaseModel):
     # записи (POST/PATCH /api/accounts). Рекомендуется: отсекает неверные
     # данные до создания записи.
     verify_account_on_save: bool = Field(default=True)
+    # Периодичность фоновой проверки доступности аккаунтов хранилищ (сек).
+    # Фон обходит аккаунты, требующие повторной проверки (см.
+    # storage/prober.py), и обновляет `available`. 0/None — проверка выключена.
+    account_probe_interval_seconds: int | None = Field(default=300, ge=10)
+    # Максимальный возраст метки `last_checked_at` (сек): если прошло больше —
+    # аккаунт снова попадает в фоновую проверку.
+    account_probe_ttl_seconds: int = Field(default=3600, ge=60)
     # HTTP(S)-адрес сервиса «Ворота» (proxy gateway), который подбирает
     # прокси для доступа к недоступным напрямую хостам хранилищ. Пусто —
     # интеграция с прокси выключена (всё работает как раньше). Читается

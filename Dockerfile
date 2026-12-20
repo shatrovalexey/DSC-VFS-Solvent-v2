@@ -36,8 +36,10 @@ COPY alembic.ini migrations ./
 RUN pip install --no-cache-dir .
 
 COPY run.py ./
+COPY run_account_probe.py ./
 COPY docker/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY docker/watcher-entrypoint.sh /watcher-entrypoint.sh
+RUN chmod +x /entrypoint.sh /watcher-entrypoint.sh
 
 EXPOSE 8000
 
