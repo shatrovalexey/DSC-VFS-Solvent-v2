@@ -590,8 +590,8 @@ def _proxy_bypass(value: str) -> list[str]:
 def get_chunk_worker() -> ChunkWorkerClient | None:
     """Вернуть изолированный worker-процесс для операций с частями файлов.
 
-    Создаётся и запускается в `bootstrap` при `settings.worker_enabled`; здесь
-    возвращается общий экземпляр (или None, если worker выключен).
+    Запускается в `bootstrap`; здесь возвращается общий экземпляр (или None,
+    если приложение ещё не стартовало).
     """
     return app_state.chunk_worker
 
@@ -672,13 +672,12 @@ def bootstrap(settings: AppSettings) -> None:
     )
     # Если шлюз задан — включаем глобальный перехват socket.create_connection.
     app_state.proxy_transport.install()
-    # Изолированный worker-процесс для операций с частями файлов (если включён).
+    # Изолированный worker-процесс для операций с частями файлов (всегда).
     # Выполняет store/fetch/purge части в отдельном процессе — внутри безопасно
     # применять прокси, не затрагивая основной процесс (БД/HTTP/SMTP).
-    if settings.worker_enabled:
-        worker = ChunkWorkerClient(settings, fallback_mode=settings.worker_fallback)
-        app_state.chunk_worker = worker
-        worker.start()
+    worker = ChunkWorkerClient(settings)
+    app_state.chunk_worker = worker
+    worker.start()
     # Изолированный key-ring-процесс (хранитель ключей) — если включён. Держит
     # RSA-приватный ключ и расшифрованные user_key отдельно от основного
     # процесса; наружу отдаёт только расшифрованный пароль аккаунта.

@@ -33,7 +33,6 @@ Worker выполняет ФиЗИЧЕСКИЙ обмен байтами с хр
 from __future__ import annotations
 
 import multiprocessing as mp
-from collections.abc import Callable
 
 from dsc_vfs_solvent.db import Database
 from dsc_vfs_solvent.log import get_logger
@@ -177,44 +176,38 @@ def _to_bytes(value) -> bytes:
 class ChunkWorkerClient:
     """Клиент worker в основном процессе.
 
-    Отправляет команды в worker-процесс и ждёт результат. Если worker не
-    запущен или операция не удалась — делегирует `fallback` (обычно inline
-    через StorageManager), чтобы DSC-VFS работал без worker.
+    Отправляет команды в worker-процесс и ждёт результат. Worker-процесс —
+    ОБЯЗАТЕЛЬНАЯ служба для операций с частями файлов (всегда запускается в
+    `bootstrap`). Inline-фолбэка нет: при недоступности/сбое процесса команда
+    перезапускает worker и повторяется; если и после этого она не выполнена —
+    бросается `StorageError`.
     """
 
-    def __init__(
-        self,
-        settings: AppSettings,
-        fallback: Callable[[str, dict], dict] | None = None,
-        fallback_mode: str = "auto",
-    ) -> None:
+    def __init__(self, settings: AppSettings) -> None:
         self.settings = settings
-        self.fallback = fallback
-        # "auto" — inline при недоступности worker; "strict" — явная ошибка.
-        self.fallback_mode = (fallback_mode or "auto").strip().lower() or "auto"
         self._process: mp.Process | None = None
         self._conn: mp.connection.Connection | None = None
 
     @property
     def enabled(self) -> bool:
-        return bool(self.settings.worker_enabled)
+        """Worker всегда включён (обязателен для операций с частями)."""
+        return True
 
     def healthy(self) -> bool:
         """Жив ли worker-процесс и открыт ли канал.
 
-        Используется `StorageManager` для решения: маршрутизировать операцию
-        через worker или выполнить inline, если процесс недоступен.
+        Используется `StorageManager` для маршрутизации операций с частями
+        через worker.
         """
         return (
-            self.enabled
-            and self._process is not None
+            self._process is not None
             and self._process.is_alive()
             and self._conn is not None
         )
 
     def start(self) -> None:
-        """Запустить worker-процесс (если включён и ещё не запущен)."""
-        if not self.enabled or self._process is not None:
+        """Запустить worker-процесс (если ещё не запущен)."""
+        if self._process is not None:
             return
         parent_conn, child_conn = mp.Pipe(duplex=True)
         proc = mp.Process(
@@ -244,35 +237,53 @@ class ChunkWorkerClient:
         self._conn = None
         self._process = None
 
-    def dispatch(self, op: str, payload: dict) -> dict:
-        """Выполнить команду через worker; при недоступности — фолбэк/ошибка.
+    def _restart(self) -> None:
+        """Перезапустить worker-процесс (если он ещё не запущен повторно).
 
-        Если worker выключен (worker_enabled=False) — всегда фолбэк на inline
-        (worker вообще не должен требоваться). Если worker включён, но не отвечает
-        или падает:
-          * fallback_mode="auto"  → inline-фолбэк (worker — опциональная оптимизация);
-          * fallback_mode="strict"→ бросается StorageError (inline не используется).
+        Вызывается при падении/зависании процесса, чтобы восстановить службу
+        операций с частями без перезапуска всего приложения.
         """
-        if self.enabled and self._conn is not None:
-            try:
-                self._conn.send({"op": op, **payload})
-                result = self._conn.recv()
-                if isinstance(result, dict) and "error" in result:
-                    raise StorageError(result["error"])
-                return result or {"ok": True}
-            except StorageError:
-                raise
-            except (OSError, EOFError) as exc:
-                log.warning("Worker недоступен, %s: %s", self.fallback_mode, exc)
-                if self.fallback_mode == "strict":
-                    raise StorageError("worker-процесс недоступен") from exc
-            except Exception as exc:
-                log.warning("Ошибка IPC worker (%s), %s", exc, self.fallback_mode)
-                if self.fallback_mode == "strict":
-                    raise StorageError(f"worker: {exc}") from exc
-        if self.fallback is not None:
-            return self.fallback(op, payload)
-        raise StorageError("worker выключен/недоступен и нет inline-фолбэка")
+        self.stop()
+        self.start()
+
+    def dispatch(self, op: str, payload: dict) -> dict:
+        """Выполнить команду через worker-процесс (обязателен).
+
+        Worker — обязательная служба: inline-фолбэка нет. Если процесс не
+        отвечает или падает, он перезапускается (`_restart`) и команда
+        повторяется один раз. Если и после перезапуска команда не выполнилась —
+        бросается `StorageError` (операция с частями не может быть выполнена
+        без этой службы).
+        """
+        if self._conn is not None and not self.healthy():
+            self._restart()
+        if self._conn is None:
+            raise StorageError("worker-процесс не запущен")
+        try:
+            self._conn.send({"op": op, **payload})
+            return self._recv_ok()
+        except StorageError:
+            raise
+        except (OSError, EOFError) as exc:
+            # Канал сломан — перезапускаем и пробуем один раз.
+            log.warning("Worker недоступен, перезапуск: %s", exc)
+            self._restart()
+            if self._conn is not None:
+                try:
+                    self._conn.send({"op": op, **payload})
+                    return self._recv_ok()
+                except StorageError:
+                    raise
+                except (OSError, EOFError) as exc2:
+                    raise StorageError(f"worker-процесс недоступен: {exc2}") from exc2
+            raise StorageError(f"worker-процесс недоступен: {exc}") from exc
+
+    def _recv_ok(self) -> dict:
+        """Прочитать ответ; вернуть dict без поля 'error'."""
+        result = self._conn.recv()
+        if isinstance(result, dict) and "error" in result:
+            raise StorageError(result["error"])
+        return result or {"ok": True}
 
 
 def _worker_main(settings: AppSettings, conn: mp.connection.Connection) -> None:
