@@ -87,7 +87,7 @@ class WebDAVDispatch:
             userpart, _, password = raw.partition(":")
         except Exception:
             return False
-        user = self.db.get_user_by_username(userpart.strip().lower())
+        user = self.db.repos.users.by_username(userpart.strip().lower())
         if user is None or not crypto.verify_password(password, user.password_hash):
             return False
         self._store_user(user, password=password)
@@ -110,10 +110,10 @@ class WebDAVDispatch:
         fingerprint = fingerprint_of_pem(cert_pem)
         if fingerprint is None:
             return False
-        cert = self.db.client_certificate_by_fingerprint(fingerprint)
+        cert = self.db.repos.certs.by_fingerprint(fingerprint)
         if cert is None:
             return False
-        user = self.db.get_user_by_id(cert.user_id)
+        user = self.db.repos.users.by_id(cert.user_id)
         if user is None:
             return False
         # Восстановить привязанный user_key серверным master-ключом через key-ring.
@@ -165,7 +165,7 @@ class WebDAVDispatch:
     # -- PROPFIND ----------------------------------------------------------
 
     def propfind(self, path: str, depth: str) -> Response:
-        resolved = self.db.resolve_path(self.user_id, path)
+        resolved = self.db.repos.folders.resolve_path(self.user_id, path)
         if resolved is None:
             return self._not_found()
         kind, folder_id, file_id = resolved
@@ -176,7 +176,7 @@ class WebDAVDispatch:
         else:
             # Папка (или корень): собираем сам путь + дети (глубина 1).
             items = [(path, "folder", folder_id, None)]
-            children = self.db.dav_children(self.user_id, folder_id)
+            children = self.db.repos.folders.dav_children(self.user_id, folder_id)
             if depth in ("1", "infinity"):
                 for ckind, cname, cfolder, cfile, _size, _c in children:
                     child_path = f"{path.rstrip('/')}/{cname}" if path else cname
@@ -198,7 +198,7 @@ class WebDAVDispatch:
             size = "0"
             mtime = ""
             if ikind == "file" and ifile:
-                fi = self.db.file_item(ifile, self.user_id)
+                fi = self.db.repos.files.get(ifile, self.user_id)
                 if fi:
                     size = str(fi.size)
                     mtime = _iso(fi.created_at)
@@ -221,7 +221,7 @@ class WebDAVDispatch:
     # -- GET / HEAD --------------------------------------------------------
 
     def get(self, path: str, head: bool) -> Response:
-        resolved = self.db.resolve_path(self.user_id, path)
+        resolved = self.db.repos.folders.resolve_path(self.user_id, path)
         if resolved is None:
             return self._not_found()
         kind, _folder_id, file_id = resolved
@@ -229,7 +229,7 @@ class WebDAVDispatch:
             return Response(status_code=405)
         if file_id is None or self.manager is None:
             # Нет ключа — не можем расшифровать пароли. Файл без частей тоже 404.
-            fi = self.db.file_item(file_id, self.user_id) if file_id else None
+            fi = self.db.repos.files.get(file_id, self.user_id) if file_id else None
             if fi is None:
                 return self._not_found()
             return Response(status_code=500, content=b"user key required for read")
@@ -241,7 +241,7 @@ class WebDAVDispatch:
                 yield b""
 
         if head:
-            fi = self.db.file_item(file_id, self.user_id)
+            fi = self.db.repos.files.get(file_id, self.user_id)
             resp = Response(status_code=200)
             resp.headers["Content-Length"] = str(fi.size if fi else 0)
             resp.headers["Content-Type"] = "application/octet-stream"
@@ -264,7 +264,7 @@ class WebDAVDispatch:
         if self.manager is None:
             return Response(status_code=500, content=b"user key required")
         if dir_path:
-            self.db.ensure_folder_by_path(self.user_id, dir_path)
+            self.db.repos.folders.ensure_by_path(self.user_id, dir_path)
         folder_str = dir_path
         import io
 
@@ -277,7 +277,7 @@ class WebDAVDispatch:
             folder=folder_str,
         )
         # Привязать к дереву папок.
-        self.db.set_file_folder_by_path(self.user_id, file_id, folder_str)
+        self.db.repos.folders.set_file_folder_by_path(self.user_id, file_id, folder_str)
         return Response(status_code=201, headers={"Content-Length": "0", "ETag": file_id})
 
     # -- MKCOL -------------------------------------------------------------
@@ -288,16 +288,16 @@ class WebDAVDispatch:
         if not name:
             return Response(status_code=400)
         # Проверить, нет ли уже объекта.
-        if self.db.resolve_path(self.user_id, path) is not None:
+        if self.db.repos.folders.resolve_path(self.user_id, path) is not None:
             return Response(status_code=405)  # Method Not Allowed (уже существует)
         parent_id = None
         if parent:
-            pr = self.db.resolve_path(self.user_id, parent)
+            pr = self.db.repos.folders.resolve_path(self.user_id, parent)
             if pr is None or pr[0] != "folder":
                 return Response(status_code=409)  # Conflict: нет родителя
             parent_id = pr[1]
         try:
-            self.db.create_folder(self.user_id, name, parent_id=parent_id)
+            self.db.repos.folders.create(self.user_id, name, parent_id=parent_id)
         except ValueError:
             return Response(status_code=409)
         return Response(status_code=201)
@@ -305,7 +305,7 @@ class WebDAVDispatch:
     # -- DELETE ------------------------------------------------------------
 
     def delete(self, path: str) -> Response:
-        resolved = self.db.resolve_path(self.user_id, path)
+        resolved = self.db.repos.folders.resolve_path(self.user_id, path)
         if resolved is None:
             return self._not_found()
         kind, folder_id, file_id = resolved
@@ -315,7 +315,7 @@ class WebDAVDispatch:
             self.manager.purge(file_id, user_id=self.user_id)
         else:
             if folder_id is not None:
-                self.db.delete_folder(folder_id, self.user_id)
+                self.db.repos.folders.delete(folder_id, self.user_id)
         return Response(status_code=204)
 
     # -- MOVE --------------------------------------------------------------
@@ -327,7 +327,7 @@ class WebDAVDispatch:
         dest_path = dest_path.removeprefix(DAV_PREFIX)
         dest_path = dest_path.strip("/").replace("\\", "/")
 
-        resolved = self.db.resolve_path(self.user_id, path)
+        resolved = self.db.repos.folders.resolve_path(self.user_id, path)
         if resolved is None:
             return self._not_found()
         kind, folder_id, file_id = resolved
@@ -337,7 +337,7 @@ class WebDAVDispatch:
         # Родитель назначения (в дереве папок).
         dest_parent_id = None
         if dest_dir:
-            pr = self.db.resolve_path(self.user_id, dest_dir)
+            pr = self.db.repos.folders.resolve_path(self.user_id, dest_dir)
             if pr is None or pr[0] != "folder":
                 return Response(status_code=409)
             dest_parent_id = pr[1]
@@ -348,20 +348,20 @@ class WebDAVDispatch:
                     return Response(status_code=500)
                 # Переместить в папку: обновить folder_id; имя сохраняем,
                 # а путь для совместимости пересчитаем.
-                moved = self.db.move_file(file_id, self.user_id, dest_parent_id)
+                moved = self.db.repos.folders.move_file(file_id, self.user_id, dest_parent_id)
                 if moved is None:
                     return Response(status_code=404)
                 # Переименование в рамках move: если имя отличается, обновляем.
-                self.db.rename_file(file_id, self.user_id, name)
+                self.db.repos.files.rename(file_id, self.user_id, name)
                 # строка folder: target директория.
             else:
                 # Папка: move_folder в dest_parent_id + переименование.
                 if folder_id is None:
                     return Response(status_code=500)
-                fld = self.db.move_folder(folder_id, self.user_id, dest_parent_id)
+                fld = self.db.repos.folders.move(folder_id, self.user_id, dest_parent_id)
                 if fld is None:
                     return Response(status_code=404)
-                self.db.rename_folder(folder_id, self.user_id, name)
+                self.db.repos.folders.rename(folder_id, self.user_id, name)
         except ValueError:
             return Response(status_code=409)
         return Response(status_code=201)
@@ -373,12 +373,12 @@ class WebDAVDispatch:
         dest_path = dest_path.removeprefix(DAV_PREFIX)
         dest_path = dest_path.strip("/").replace("\\", "/")
 
-        resolved = self.db.resolve_path(self.user_id, path)
+        resolved = self.db.repos.folders.resolve_path(self.user_id, path)
         if resolved is None:
             return self._not_found()
         kind, _folder_id, file_id = resolved
         if kind == "file" and file_id:
-            src = self.db.file_item(file_id, self.user_id)
+            src = self.db.repos.files.get(file_id, self.user_id)
             if src is None or self.manager is None:
                 return Response(status_code=500)
             import io
@@ -387,7 +387,7 @@ class WebDAVDispatch:
             dir_path = "/".join(dest_path.split("/")[:-1])
             name = dest_path.split("/")[-1] or src.name
             if dir_path:
-                self.db.ensure_folder_by_path(self.user_id, dir_path)
+                self.db.repos.folders.ensure_by_path(self.user_id, dir_path)
             new_id = self.manager.store_stream(
                 io.BytesIO(content),
                 name=name,
@@ -396,7 +396,7 @@ class WebDAVDispatch:
                 replication=src.replication,
                 folder=dir_path,
             )
-            self.db.set_file_folder_by_path(self.user_id, new_id, dir_path)
+            self.db.repos.folders.set_file_folder_by_path(self.user_id, new_id, dir_path)
             return Response(status_code=201)
         return Response(status_code=403)  # копирование папок пока не поддержано
 

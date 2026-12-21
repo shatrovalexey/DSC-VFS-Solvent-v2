@@ -74,11 +74,11 @@ def register(
         raise AuthError("Логин должен быть адресом электронной почты")
     if len(password) < 6:
         raise AuthError("Пароль должен содержать не менее 6 символов")
-    if db.get_user_by_username(username) is not None:
+    if db.repos.users.by_username(username) is not None:
         raise AuthError("Пользователь с таким e-mail уже существует")
     # Первый пользователь становится администратором.
-    is_admin = db.count_users() == 0
-    user = db.create_user(
+    is_admin = db.repos.users.count() == 0
+    user = db.repos.users.create(
         username,
         crypto.hash_password(password),
         key_cipher=key_cipher,
@@ -86,7 +86,7 @@ def register(
         email_confirmed=False,
     )
     code = generate_code()
-    db.create_verification_code(
+    db.repos.codes.create(
         user.username,
         hash_token(code),
         purpose="verify_email",
@@ -98,12 +98,12 @@ def register(
 
 def verify_email(db: Database, username: str, code: str) -> User:
     """Подтвердить e-mail одноразовым кодом из письма."""
-    user = db.get_user_by_username(username.strip().lower())
+    user = db.repos.users.by_username(username.strip().lower())
     if user is None:
         raise AuthError("Пользователь не найден")
     if user.email_confirmed:
         return user
-    if not db.verify_code(
+    if not db.repos.codes.verify(
         user.username, hash_token(code.strip()), purpose="verify_email"
     ):
         raise AuthError("Неверный или истёкший код подтверждения")
@@ -122,7 +122,7 @@ def _authenticate_credentials(
     Используется обоими шагами 2FA-входа. Исключает неверные учётные данные,
     неподтверждённый/забаненный e-mail.
     """
-    user = db.get_user_by_username(username.strip().lower())
+    user = db.repos.users.by_username(username.strip().lower())
     if user is None or not crypto.verify_password(password, user.password_hash):
         raise AuthError("Неверный e-mail или пароль")
     if not user.email_confirmed:
@@ -133,7 +133,7 @@ def _authenticate_credentials(
         if user.banned_until is not None and user.banned_until <= dt.datetime.now(
             dt.UTC
         ):
-            db.set_user_banned(user.id, banned=False)
+            db.repos.users.set_banned(user.id, banned=False)
         else:
             raise AuthError("Пользователь забанен")
     return user
@@ -158,12 +158,12 @@ def login(
     user = _authenticate_credentials(db, username, password)
     if settings.is_dev:
         token = generate_token()
-        db.create_token(user.id, hash_token(token), ttl=token_ttl)
+        db.repos.tokens.create(user.id, hash_token(token), ttl=token_ttl)
         return user, None, token
 
     code = generate_code()
     challenge_id = generate_token()
-    db.create_login_challenge(
+    db.repos.challenges.create(
         challenge_id,
         user.username,
         hash_token(code),
@@ -187,15 +187,15 @@ def complete_2fa_login(
     challenge_id указанному e-mail.
     """
     username = username.strip().lower()
-    challenge = db.get_login_challenge(challenge_id, username)
+    challenge = db.repos.challenges.get(challenge_id, username)
     if challenge is None or challenge.code_hash != hash_token(code.strip()):
         raise AuthError("Неверный или истёкший код 2FA")
-    db.consume_login_challenge(challenge_id)
-    user = db.get_user_by_username(username)
+    db.repos.challenges.consume(challenge_id)
+    user = db.repos.users.by_username(username)
     if user is None or user.banned:
         raise AuthError("Пользователь забанен")
     token = generate_token()
-    db.create_token(user.id, hash_token(token), ttl=token_ttl)
+    db.repos.tokens.create(user.id, hash_token(token), ttl=token_ttl)
     return user, token
 
 
@@ -237,7 +237,7 @@ def reset_password(
     его при следующем входе (must_change_password=True). Новый ключ и
     перешифровка паролей аккаунтов выполняются внутри key-ring.
     """
-    user = db.get_user_by_username(username.strip().lower())
+    user = db.repos.users.by_username(username.strip().lower())
     if user is None:
         # Не раскрываем, существует ли пользователь.
         return
@@ -261,4 +261,4 @@ def delete_account(db: Database, user_id: int) -> None:
     уничтожаются на уровне StorageManager (purge всех файлов) до вызова
     этого метода.
     """
-    db.delete_user(user_id)
+    db.repos.users.delete(user_id)

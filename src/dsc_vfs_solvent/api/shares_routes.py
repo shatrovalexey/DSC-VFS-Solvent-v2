@@ -60,10 +60,10 @@ def _build_account_passwords_cipher(
     master_key. Если у файла нет частей — пустая строка.
     """
     accounts: dict[int, str] = {}
-    for node in db.file_nodes(file_id, user_id):
+    for node in db.repos.nodes.for_file(file_id, user_id):
         if node.account_id in accounts:
             continue
-        account = db.account(node.account_id, user_id)
+        account = db.repos.accounts.get(node.account_id, user_id)
         if account is None or not account.password_cipher:
             # Аккаунт без пароля (или исчез) — пропускаем, пароль не нужен.
             accounts[node.account_id] = ""
@@ -107,17 +107,17 @@ def create_share(
     Пароли аккаунтов частей фиксируются зашифрованными серверным ключом,
     чтобы файл можно было скачать без ключа владельца.
     """
-    item = db.file_item(file_id, current_user.id)
+    item = db.repos.files.get(file_id, current_user.id)
     if item is None:
         raise HTTPException(status_code=404, detail="Файл не найден")
-    if not db.file_nodes(file_id, current_user.id):
+    if not db.repos.nodes.for_file(file_id, current_user.id):
         raise HTTPException(status_code=400, detail="У файла нет частей — ссылка невозможна")
 
     token = secrets.token_urlsafe(16)
     snapshot = _build_account_passwords_cipher(
         db, file_id, current_user.id, svc, settings.master_key
     )
-    link = db.create_public_link(
+    link = db.repos.shares.create(
         user_id=current_user.id,
         file_id=file_id,
         token=token,
@@ -142,8 +142,8 @@ def list_shares(
 ) -> list[ShareOut]:
     """Все публичные ссылки пользователя."""
     out: list[ShareOut] = []
-    for link in db.list_public_links(current_user.id):
-        item = db.file_item(link.file_id, current_user.id)
+    for link in db.repos.shares.list_for_user(current_user.id):
+        item = db.repos.files.get(link.file_id, current_user.id)
         out.append(ShareOut(
             id=link.id,
             file_id=link.file_id,
@@ -163,7 +163,7 @@ def revoke_share(
     db: Annotated[Database, Depends(get_db)],
 ) -> MessageResponse:
     """Отозвать публичную ссылку. Повторная активация невозможна."""
-    if not db.revoke_public_link(link_id, current_user.id):
+    if not db.repos.shares.revoke(link_id, current_user.id):
         raise HTTPException(status_code=404, detail="Ссылка не найдена")
     return MessageResponse(message="Ссылка отозвана")
 
@@ -178,9 +178,9 @@ def list_share_downloads(
 
     Возвращает записи: IP, User-Agent, Referer и время каждого скачивания.
     """
-    if db.public_link_owned(link_id, current_user.id) is None:
+    if db.repos.shares.owned(link_id, current_user.id) is None:
         raise HTTPException(status_code=404, detail="Ссылка не найдена")
-    return db.list_share_downloads(link_id, current_user.id)
+    return db.repos.shares.list_downloads(link_id, current_user.id)
 
 
 @router.get("/share/{token}")
@@ -196,11 +196,11 @@ def download_via_share(
     Каждое скачивание фиксируется в журнале (IP и заголовки запроса),
     доступном владельцу ссылки.
     """
-    link = db.public_link_by_token(token)
+    link = db.repos.shares.by_token(token)
     if link is None:
         raise HTTPException(status_code=404, detail="Ссылка не найдена или отозвана")
-    item = db.file_item(link.file_id, link.user_id)
-    if item is None or not db.file_nodes(link.file_id, link.user_id):
+    item = db.repos.files.get(link.file_id, link.user_id)
+    if item is None or not db.repos.nodes.for_file(link.file_id, link.user_id):
         raise HTTPException(status_code=404, detail="Файл не найден")
 
     # Собираем обезличенную информацию о запросе для журнала: IP и заголовки.
@@ -211,7 +211,7 @@ def download_via_share(
     user_agent = request.headers.get("user-agent", "")
     referer = request.headers.get("referer", "")
     try:
-        db.record_share_download(
+        db.repos.shares.record_download(
             link_id=link.id,
             user_id=link.user_id,
             ip=ip[:64],

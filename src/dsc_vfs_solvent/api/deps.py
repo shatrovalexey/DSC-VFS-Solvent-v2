@@ -155,7 +155,7 @@ class KeyRingService:
         user_key = self._store.get(user_id)
         if not user_key:
             raise UserKeyError("нет актуального ключа пользователя")
-        account = app_state.db.account(account_id, user_id) if app_state.db else None
+        account = app_state.db.repos.accounts.get(account_id, user_id) if app_state.db else None
         if account is None:
             raise UserKeyError(f"аккаунт не найден: {account_id}")
         if not account.password_cipher:
@@ -360,7 +360,7 @@ def get_current_user(
     try:
         if not token:
             raise auth.AuthError("Не авторизован")
-        user = db.get_user_by_token_hash(auth.hash_token(token))
+        user = db.repos.tokens.user_by_token_hash(auth.hash_token(token))
         if user is None:
             raise auth.AuthError("Недействительный токен")
         return user
@@ -683,7 +683,7 @@ def _clear_stuck_uploads(settings: AppSettings) -> None:
     """Перевести зависшие задачи загрузки в failed и удалить их temp-файлы."""
     if app_state.db is None:
         return
-    stuck_ids = app_state.db.fail_stuck_upload_tasks()
+    stuck_ids = app_state.db.repos.tasks.fail_stuck()
     for task_id in stuck_ids:
         tmp = Path(settings.data_dir) / "uploads" / f"upload-{task_id}.tmp"
         try:

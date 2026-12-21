@@ -250,7 +250,7 @@ class StorageManager:
     def _enabled_accounts(self, user_id: int) -> list[Account]:
         accounts = [
             a
-            for a in self.db.list_accounts(user_id)
+            for a in self.db.repos.accounts.list(user_id)
             if a.enabled and a.available is not False
         ]
         if not accounts:
@@ -297,7 +297,7 @@ class StorageManager:
         кратко недоступна) — только логируем, операцию не ломаем.
         """
         try:
-            self.db.set_account_available(
+            self.db.repos.accounts.set_available(
                 account_id, user_id, False, str(error)[:1024]
             )
         except Exception:  # noqa: BLE001
@@ -679,7 +679,7 @@ class StorageManager:
     ) -> None:
         """Записать попытку сохранения части в журнал (best-effort)."""
         try:
-            self.db.record_upload_log(
+            self.db.repos.nodes.record_upload_log(
                 user_id=user_id,
                 file_item_id=file_id,
                 position=position,
@@ -700,10 +700,10 @@ class StorageManager:
     def _cleanup_failed_store(self, file_id: str, user_id: int) -> None:
         """Best-effort очистка при неудачном сохранении: удалить remote-части и FileItem."""
         try:
-            nodes = self.db.file_nodes(file_id, user_id)
+            nodes = self.db.repos.nodes.for_file(file_id, user_id)
             for node in nodes:
                 try:
-                    account = self.db.account(node.account_id, user_id)
+                    account = self.db.repos.accounts.get(node.account_id, user_id)
                     if account is None:
                         continue
                     driver = self._driver_factory(account).prepare()
@@ -745,7 +745,7 @@ class StorageManager:
 
         Каждая часть хранится в памяти только в момент отдачи.
         """
-        item, nodes = self.db.get_file_with_nodes(file_id, user_id)
+        item, nodes = self.db.repos.nodes.with_file(file_id, user_id)
         if item is None:
             raise StorageError(f"Файл не найден: id={file_id}")
         if not nodes:
@@ -851,7 +851,7 @@ class StorageManager:
         last_error: BaseException | None = None
         try:
             for node in replicas:
-                account = self.db.account(node.account_id, user_id)
+                account = self.db.repos.accounts.get(node.account_id, user_id)
                 if account is None:
                     last_error = StorageError(
                         f"Аккаунт не найден: id={node.account_id}"
@@ -914,16 +914,16 @@ class StorageManager:
     # -- Удаление ---------------------------------------------------------
 
     def purge(self, file_id: str, user_id: int) -> None:
-        item = self.db.file_item(file_id, user_id)
+        item = self.db.repos.files.get(file_id, user_id)
         if item is None:
             raise StorageError(f"Файл не найден: id={file_id}")
 
-        nodes = self.db.file_nodes(file_id, user_id)
+        nodes = self.db.repos.nodes.for_file(file_id, user_id)
         if self._worker_active():
             # Удаление частей через изолированный worker-процесс (по одному
             # аккаунту на команду; worker сам строит драйвер с прокси).
             for node in nodes:
-                account = self.db.account(node.account_id, user_id)
+                account = self.db.repos.accounts.get(node.account_id, user_id)
                 if account is None:
                     continue
                 self.chunk_worker.dispatch(
@@ -939,7 +939,7 @@ class StorageManager:
             connections: dict[int, StorageDriver] = {}
             try:
                 for node in nodes:
-                    account = self.db.account(node.account_id, user_id)
+                    account = self.db.repos.accounts.get(node.account_id, user_id)
                     if account is None:
                         continue
                     driver = connections.get(account.id)
@@ -970,11 +970,11 @@ class StorageManager:
 
         Возвращает количество уничтоженных файлов.
         """
-        account = self.db.account(account_id, user_id)
+        account = self.db.repos.accounts.get(account_id, user_id)
         if account is None:
             raise StorageError(f"Аккаунт не найден: id={account_id}")
 
-        items = self.db.file_items_with_nodes_in_account(account_id, user_id)
+        items = self.db.repos.nodes.file_items_in_account(account_id, user_id)
         for item in items:
             self.purge(item.id, user_id)
         return len(items)
@@ -993,16 +993,16 @@ class StorageManager:
 
         Возвращает количество перенесённых частей.
         """
-        account = self.db.account(account_id, user_id)
+        account = self.db.repos.accounts.get(account_id, user_id)
         if account is None:
             raise StorageError(f"Аккаунт не найден: id={account_id}")
 
-        nodes = self.db.account_nodes(account_id, user_id)
+        nodes = self.db.repos.nodes.for_account(account_id, user_id)
         if not nodes:
             return 0
 
         targets = [
-            a for a in self.db.list_accounts_except(user_id, account_id) if a.enabled
+            a for a in self.db.repos.accounts.list_except(user_id, account_id) if a.enabled
         ]
         if not targets:
             raise StorageError(
@@ -1017,7 +1017,7 @@ class StorageManager:
             # частей. Обновляется на лету по мере переноса, чтобы выбирать
             # наименее загруженный аккаунт (без N обращений к БД).
             target_load = {
-                t.id: self.db.count_nodes_for_account(t.id) for t in targets
+                t.id: self.db.repos.accounts.count_nodes(t.id) for t in targets
             }
 
             for node in nodes:
@@ -1101,7 +1101,7 @@ class StorageManager:
             raise StorageError(
                 f"Некорректный уровень репликации: {level}"
             )
-        item, nodes = self.db.get_file_with_nodes(file_id, user_id)
+        item, nodes = self.db.repos.nodes.with_file(file_id, user_id)
         if item is None:
             raise StorageError(f"Файл не найден: id={file_id}")
         if not nodes:
@@ -1146,7 +1146,7 @@ class StorageManager:
                     a for a in accounts if a.id not in accounts_used[position]
                 ]
                 load = {
-                    a.id: self.db.count_nodes_for_account(a.id) for a in candidates
+                    a.id: self.db.repos.accounts.count_nodes(a.id) for a in candidates
                 }
                 candidates.sort(key=lambda a: (load.get(a.id, 0), random.random()))
                 take = candidates[:need]
@@ -1154,7 +1154,7 @@ class StorageManager:
                     continue
 
                 # Источник: существующая реплика части (для данных и проверки).
-                source_account = self.db.account(
+                source_account = self.db.repos.accounts.get(
                     positions[position][0].account_id, user_id
                 )
                 if source_account is None:
@@ -1229,7 +1229,7 @@ class StorageManager:
         """
         if level not in ("low", "medium", "high"):
             raise StorageError(f"Некорректный уровень репликации: {level}")
-        item, nodes = self.db.get_file_with_nodes(file_id, user_id)
+        item, nodes = self.db.repos.nodes.with_file(file_id, user_id)
         if item is None:
             raise StorageError(f"Файл не найден: id={file_id}")
         if not nodes:
@@ -1257,7 +1257,7 @@ class StorageManager:
             # Загрузка аккаунтов (число сохранённых частей) — для выбора
             # аккаунтов, с которых убирать копии.
             load = {
-                a.id: self.db.count_nodes_for_account(a.id) for a in accounts
+                a.id: self.db.repos.accounts.count_nodes(a.id) for a in accounts
             }
 
             for position, replicas in positions.items():
@@ -1272,7 +1272,7 @@ class StorageManager:
                     reverse=True,
                 )
                 for node in candidates[:excess]:
-                    account = self.db.account(node.account_id, user_id)
+                    account = self.db.repos.accounts.get(node.account_id, user_id)
                     if account is None:
                         continue
                     driver, lock = pool.get(account)

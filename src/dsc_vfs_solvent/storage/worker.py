@@ -124,7 +124,7 @@ class ChunkWorker:
         из основного процесса — worker ничего не шифрует и не расшифровывает
         (крипто-модель и репликация остаются в `StorageManager`).
         """
-        account = self.db.account(int(msg["account_id"]), user_id)
+        account = self.db.repos.accounts.get(int(msg["account_id"]), user_id)
         if account is None:
             raise StorageError(f"аккаунт не найден: {msg['account_id']}")
         payload = _to_bytes(msg["payload"])
@@ -142,7 +142,7 @@ class ChunkWorker:
         `_fetch_node_to_file`), чтобы worker оставался чистым транспортом и
         не имел дела с ключами частей.
         """
-        account = self.db.account(int(msg["account_id"]), user_id)
+        account = self.db.repos.accounts.get(int(msg["account_id"]), user_id)
         if account is None:
             raise StorageError(f"аккаунт не найден: {msg['account_id']}")
         driver = self._driver(account, str(msg["password"]))
@@ -154,7 +154,7 @@ class ChunkWorker:
 
     def _purge_chunk(self, user_id: int, msg: dict) -> dict:
         """Удалить часть из хранилища; вернуть ok."""
-        account = self.db.account(int(msg["account_id"]), user_id)
+        account = self.db.repos.accounts.get(int(msg["account_id"]), user_id)
         if account is None:
             raise StorageError(f"аккаунт не найден: {msg['account_id']}")
         driver = self._driver(account, str(msg["password"]))

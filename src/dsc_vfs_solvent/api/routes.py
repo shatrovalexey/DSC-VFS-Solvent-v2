@@ -90,7 +90,7 @@ def _require_file(db: Database, file_id: str, user_id: int) -> FileItem:
 
     DRY: «Файл не найден» повторяется во многих файловых маршрутах.
     """
-    item = db.file_item(file_id, user_id)
+    item = db.repos.files.get(file_id, user_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Файл не найден")
     return item
@@ -151,7 +151,7 @@ def verify_email(
     try:
         user = auth.verify_email(db, payload.username, payload.code)
         token = auth.generate_token()
-        db.create_token(user.id, auth.hash_token(token), ttl=settings.token_ttl_seconds)
+        db.repos.tokens.create(user.id, auth.hash_token(token), ttl=settings.token_ttl_seconds)
     except auth.AuthError as exc:
         raise _auth_fail(exc) from exc
     # Успешное подтверждение — сбрасываем лимит попыток для этого e-mail.
@@ -222,7 +222,7 @@ def delete_my_account(
             raise auth.AuthError("Неверный пароль")
         # Уничтожаем все файлы во внешних хранилищах; собираем ошибки.
         failed: list[int] = []
-        for item in db.list_files(current_user.id, limit=10_000):
+        for item in db.repos.files.list(current_user.id, limit=10_000):
             try:
                 manager.purge(item.id, user_id=current_user.id)
             except Exception:
@@ -314,7 +314,7 @@ def logout(
     svc: KeyRingServiceDep,
 ) -> MessageResponse:
     if credentials:
-        db.revoke_token(auth.hash_token(credentials.credentials))
+        db.repos.tokens.revoke(auth.hash_token(credentials.credentials))
     # При выходе забываем ключ пользователя на сервере.
     svc.drop(current_user.id)
     return MessageResponse(message="Выход выполнен")
@@ -369,8 +369,8 @@ def admin_list_users(
     При просмотре списка автоматически снимаются баны, срок которых наступил
     (первый день месяца, следующего за месяцем установки бана).
     """
-    db.expire_bans()
-    return db.list_users(query=q)
+    db.repos.users.expire_bans()
+    return db.repos.users.list(query=q)
 
 
 @router.post("/admin/users/{user_id}/ban", response_model=MessageResponse)
@@ -392,7 +392,7 @@ def admin_ban_user(
         raise HTTPException(
             status_code=400, detail="Нельзя забанить самого себя"
         )
-    db.set_user_banned(user_id, banned=True)
+    db.repos.users.set_banned(user_id, banned=True)
     svc.drop(user_id)
     return MessageResponse(message=f"Пользователь {user.username} забанен")
 
@@ -404,7 +404,7 @@ def admin_unban_user(
     db: Annotated[Database, Depends(get_db)],
 ) -> MessageResponse:
     """Разбанить пользователя (только администратор)."""
-    user = db.set_user_banned(user_id, banned=False)
+    user = db.repos.users.set_banned(user_id, banned=False)
     if user is None:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
     return MessageResponse(message=f"Пользователь {user.username} разбанен")
@@ -650,9 +650,9 @@ def list_accounts(
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
 ) -> list[Account]:
-    accounts = db.list_accounts(current_user.id)
+    accounts = db.repos.accounts.list(current_user.id)
     # Число частей по всем аккаунтам одним запросом (GROUP BY) — без N+1.
-    nodes_by_account = db.count_nodes_for_accounts(current_user.id)
+    nodes_by_account = db.repos.accounts.count_nodes_all(current_user.id)
     for account in accounts:
         account.nodes_count = nodes_by_account.get(account.id, 0)
     return accounts
@@ -706,10 +706,10 @@ def create_account(
                 detail=f"Не удалось подключиться к {driver}: {exc}",
             ) from exc
 
-    result = db.account(account_id, current_user.id)
+    result = db.repos.accounts.get(account_id, current_user.id)
     if result is None:
         raise HTTPException(status_code=500, detail="Не удалось создать аккаунт")
-    result.nodes_count = db.count_nodes_for_account(result.id)
+    result.nodes_count = db.repos.accounts.count_nodes(result.id)
     return result
 
 
@@ -757,7 +757,7 @@ def update_account(
         settings.verify_account_on_save
         and _account_credentials_changed(payload)
     ):
-        account = db.account(account_id, current_user.id)
+        account = db.repos.accounts.get(account_id, current_user.id)
         # Effective password: новый, если передан; иначе расшифровываем текущий.
         driver_password = new_password
         if driver_password is None and account is not None:
@@ -776,10 +776,10 @@ def update_account(
                 detail=f"Не удалось подключиться к {account.driver}: {exc}",
             ) from exc
 
-    result = db.account(account_id, current_user.id)
+    result = db.repos.accounts.get(account_id, current_user.id)
     if result is None:
         raise HTTPException(status_code=500, detail="Аккаунт не найден")
-    result.nodes_count = db.count_nodes_for_account(result.id)
+    result.nodes_count = db.repos.accounts.count_nodes(result.id)
     return result
 
 
@@ -796,10 +796,10 @@ def check_account(
     Авторизованный вызов: клиент передаёт user_key в X-VFS-Key, поэтому
     пароль аккаунта можно расшифровать. Собирается драйвер, вызывается
     `prepare()` (реальное соединение+аутентификация); результат пишется в
-    `available`/`last_checked_at`/`last_error` через `db.set_account_available`.
+    `available`/`last_checked_at`/`last_error` через `db.repos.accounts.set_available`.
     Возвращает аккаунт с обновлённой меткой.
     """
-    account = db.account(account_id, current_user.id)
+    account = db.repos.accounts.get(account_id, current_user.id)
     if account is None:
         raise HTTPException(status_code=404, detail="Аккаунт не найден")
 
@@ -816,12 +816,12 @@ def check_account(
     except Exception as exc:
         ok, err = False, str(exc)
 
-    db.set_account_available(account_id, current_user.id, ok, err)
+    db.repos.accounts.set_available(account_id, current_user.id, ok, err)
 
-    result = db.account(account_id, current_user.id)
+    result = db.repos.accounts.get(account_id, current_user.id)
     if result is None:
         raise HTTPException(status_code=500, detail="Аккаунт не найден")
-    result.nodes_count = db.count_nodes_for_account(result.id)
+    result.nodes_count = db.repos.accounts.count_nodes(result.id)
     return result
 
 
@@ -838,10 +838,10 @@ def delete_account(
         if account is None or account.user_id != current_user.id:
             raise HTTPException(status_code=404, detail="Аккаунт не найден")
 
-    nodes_count = db.count_nodes_for_account(account_id)
+    nodes_count = db.repos.accounts.count_nodes(account_id)
     if nodes_count:
         targets = [
-            a for a in db.list_accounts_except(current_user.id, account_id) if a.enabled
+            a for a in db.repos.accounts.list_except(current_user.id, account_id) if a.enabled
         ]
         if targets:
             if not try_acquire_op_slot(current_user.id, settings.max_active_ops_per_user):
@@ -943,7 +943,7 @@ async def upload_file(
         raise HTTPException(status_code=500, detail="БД не инициализирована")
     # Rate-limit: максимальное число одновременно активных загрузок
     # на пользователя (настройка max_active_uploads_per_user).
-    active = db.count_active_upload_tasks(current_user.id)
+    active = db.repos.tasks.count_active(current_user.id)
     if active >= settings.max_active_uploads_per_user:
         raise HTTPException(
             status_code=429,
@@ -953,12 +953,12 @@ async def upload_file(
                 "Дождитесь завершения текущих"
             ),
         )
-    task = db.create_upload_task(user_id=current_user.id, name=file.filename, replication=replication)
+    task = db.repos.tasks.create(user_id=current_user.id, name=file.filename, replication=replication)
     try:
         target_dir = settings.data_dir / "uploads"
         await _save_upload_tmp(file, target_dir, task.id)
     except Exception:
-        db.update_upload_task(task.id, current_user.id, status="failed", error="Не удалось сохранить временный файл")
+        db.repos.tasks.update(task.id, current_user.id, status="failed", error="Не удалось сохранить временный файл")
         raise HTTPException(status_code=500, detail="Не удалось сохранить файл")
 
     asyncio.get_running_loop().run_in_executor(
@@ -1009,11 +1009,11 @@ def _process_upload(
         )
 
     try:
-        db.update_upload_task(task_id, user_id, status="running")
+        db.repos.tasks.update(task_id, user_id, status="running")
         _emit("running")
 
         def _progress(done_chunks: int) -> None:
-            db.update_upload_task(task_id, user_id, processed_chunks=done_chunks)
+            db.repos.tasks.update(task_id, user_id, processed_chunks=done_chunks)
             _emit("running", processed_chunks=done_chunks)
 
         with src.open("rb") as f:
@@ -1027,11 +1027,11 @@ def _process_upload(
             )
         # Привязываем созданный файл к дереву папок (folder_id), если папка
         # указана: создаём недостающие узлы и синхронизируем строковый путь.
-        db.set_file_folder_by_path(user_id, file_id, folder)
-        db.update_upload_task(task_id, user_id, status="done", file_item_id=file_id)
+        db.repos.folders.set_file_folder_by_path(user_id, file_id, folder)
+        db.repos.tasks.update(task_id, user_id, status="done", file_item_id=file_id)
         _emit("done", file_item_id=file_id)
     except Exception as exc:
-        db.update_upload_task(task_id, user_id, status="failed", error=str(exc)[:1024])
+        db.repos.tasks.update(task_id, user_id, status="failed", error=str(exc)[:1024])
         _emit("failed", error=str(exc)[:1024])
     finally:
         try:
@@ -1041,7 +1041,7 @@ def _process_upload(
 
 
 def _task_name(db, task_id: int, user_id: int) -> str:
-    task = db.upload_task(task_id, user_id)
+    task = db.repos.tasks.get(task_id, user_id)
     return task.name if task else ""
 
 
@@ -1051,7 +1051,7 @@ def get_upload_task(
     current_user: CurrentUser,
     db: Annotated[Database, Depends(get_db)],
 ) -> UploadTaskOut:
-    task = db.upload_task(task_id, current_user.id)
+    task = db.repos.tasks.get(task_id, current_user.id)
     if task is None:
         raise HTTPException(status_code=404, detail="Задача не найдена")
     return task
@@ -1070,7 +1070,7 @@ async def stream_upload_task(
     события прогресса в реальном времени от фонового воркера, завершающее
     событие `done`/`failed`. Когда задача завершена, поток закрывается.
     """
-    task = db.upload_task(task_id, current_user.id)
+    task = db.repos.tasks.get(task_id, current_user.id)
     if task is None:
         raise HTTPException(status_code=404, detail="Задача не найдена")
 
@@ -1128,7 +1128,7 @@ def list_files(
     offset: int = Query(default=0, ge=0),
     folder: str = Query(default="", description="Папка для фильтрации (пусто — корень)"),
 ) -> list[FileItem]:
-    return db.list_files(
+    return db.repos.files.list(
         current_user.id, limit=limit, offset=offset,
         folder=folder if folder else None,
     )
@@ -1140,7 +1140,7 @@ def list_folders(
     db: Annotated[Database, Depends(get_db)],
 ) -> list[str]:
     """Список папок пользователя (для структуры/фильтра)."""
-    return db.list_folders(current_user.id)
+    return db.repos.files.list_folders(current_user.id)
 
 
 @router.get("/files/folders/tree", response_model=list[FolderOut])
@@ -1155,7 +1155,7 @@ def list_folder_tree(
         ).all()
     out = []
     for f in folders:
-        path = db.folder_path(f.id, current_user.id)
+        path = db.repos.folders.path(f.id, current_user.id)
         out.append(FolderOut(
             id=f.id,
             parent_id=f.parent_id,
@@ -1174,11 +1174,11 @@ def create_folder(
 ) -> FolderOut:
     """Создать папку (в корне или внутри parent_id)."""
     if payload.parent_id is not None:
-        parent = db.folder(payload.parent_id, current_user.id)
+        parent = db.repos.folders.get(payload.parent_id, current_user.id)
         if parent is None:
             raise HTTPException(status_code=404, detail="Родительская папка не найдена")
     try:
-        folder = db.create_folder(
+        folder = db.repos.folders.create(
             current_user.id, payload.name, parent_id=payload.parent_id
         )
     except ValueError as exc:
@@ -1187,7 +1187,7 @@ def create_folder(
         id=folder.id,
         parent_id=folder.parent_id,
         name=folder.name,
-        path=db.folder_path(folder.id, current_user.id),
+        path=db.repos.folders.path(folder.id, current_user.id),
         created_at=folder.created_at,
     )
 
@@ -1201,7 +1201,7 @@ def rename_folder(
 ) -> FolderOut:
     """Переименовать папку (обновляет пути вложенных файлов)."""
     try:
-        folder = db.rename_folder(folder_id, current_user.id, payload.name)
+        folder = db.repos.folders.rename(folder_id, current_user.id, payload.name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if folder is None:
@@ -1210,7 +1210,7 @@ def rename_folder(
         id=folder.id,
         parent_id=folder.parent_id,
         name=folder.name,
-        path=db.folder_path(folder.id, current_user.id),
+        path=db.repos.folders.path(folder.id, current_user.id),
         created_at=folder.created_at,
     )
 
@@ -1224,7 +1224,7 @@ def move_folder(
 ) -> FolderOut:
     """Переместить папку в другого родителя (None — корень)."""
     try:
-        folder = db.move_folder(folder_id, current_user.id, payload.parent_id)
+        folder = db.repos.folders.move(folder_id, current_user.id, payload.parent_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if folder is None:
@@ -1233,7 +1233,7 @@ def move_folder(
         id=folder.id,
         parent_id=folder.parent_id,
         name=folder.name,
-        path=db.folder_path(folder.id, current_user.id),
+        path=db.repos.folders.path(folder.id, current_user.id),
         created_at=folder.created_at,
     )
 
@@ -1245,7 +1245,7 @@ def delete_folder(
     db: Annotated[Database, Depends(get_db)],
 ) -> MessageResponse:
     """Удалить папку с поддеревом; файлы переносятся в корень."""
-    if not db.delete_folder(folder_id, current_user.id):
+    if not db.repos.folders.delete(folder_id, current_user.id):
         raise HTTPException(status_code=404, detail="Папка не найдена")
     return MessageResponse(message="Папка удалена")
 
@@ -1262,7 +1262,7 @@ def resolve_path(
     Учитывает дерево папок (`folder_id`), с фолбэком на денормализованную
     строку `folder`.
     """
-    result = db.resolve_path(current_user.id, path)
+    result = db.repos.folders.resolve_path(current_user.id, path)
     if result is None:
         raise HTTPException(status_code=404, detail="Путь не найден")
     kind, folder_id, file_id = result
@@ -1277,7 +1277,7 @@ def move_file(
     db: Annotated[Database, Depends(get_db)],
 ) -> FileOut:
     """Переместить файл в другую папку (folder_id: null — корень)."""
-    item = db.move_file(file_id, current_user.id, payload.folder_id)
+    item = db.repos.folders.move_file(file_id, current_user.id, payload.folder_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Файл или папка не найдены")
     return FileOut.model_validate(item)
@@ -1330,7 +1330,7 @@ def bulk_replicate_files(
     ordering = {"low": 0, "medium": 1, "high": 2}
     try:
         for file_id in payload.file_ids:
-            item = db.file_item(file_id, current_user.id)
+            item = db.repos.files.get(file_id, current_user.id)
             if item is None:
                 result.failed += 1
                 result.errors[str(file_id)] = "Файл не найден"
@@ -1365,7 +1365,7 @@ def get_file_nodes(
     db: Annotated[Database, Depends(get_db)],
 ) -> list:
     _require_file(db, file_id, current_user.id)
-    return db.file_nodes(file_id, current_user.id)
+    return db.repos.nodes.for_file(file_id, current_user.id)
 
 
 @router.get("/files/{file_id}/download")
@@ -1376,7 +1376,7 @@ def download_file(
     db: Annotated[Database, Depends(get_db)],
 ) -> StreamingResponse:
     # Сначала узнаём файл и общее количество частей (одна транзакция).
-    item, nodes = db.get_file_with_nodes(file_id, current_user.id)
+    item, nodes = db.repos.nodes.with_file(file_id, current_user.id)
     if item is None:
         raise HTTPException(status_code=404, detail="Файл не найден")
     if not nodes:
@@ -1439,7 +1439,7 @@ def replicate_file(
         )
     try:
         # Определяем направление по текущему уровню файла.
-        item = db.file_item(file_id, current_user.id)
+        item = db.repos.files.get(file_id, current_user.id)
         if item is None:
             raise HTTPException(status_code=404, detail="Файл не найден")
         ordering = {"low": 0, "medium": 1, "high": 2}

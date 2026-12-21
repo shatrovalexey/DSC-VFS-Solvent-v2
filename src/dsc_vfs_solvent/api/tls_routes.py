@@ -79,7 +79,7 @@ def issue_client_cert(
     )
     # user_key привязывается к сертификату, зашифрованный master-key'ом.
     user_key_cipher = crypto.encrypt_node_password(user_key_raw, settings.master_key)
-    cert = db.create_client_certificate(
+    cert = db.repos.certs.create(
         current_user.id,
         fingerprint,
         user_key_cipher,
@@ -102,7 +102,7 @@ def list_client_certs(
     db: Annotated[Database, Depends(get_db)],
 ) -> list[ClientCertOut]:
     """Все клиентские сертификаты текущего пользователя."""
-    return list(db.list_client_certificates(current_user.id))
+    return list(db.repos.certs.list_for_user(current_user.id))
 
 
 @router.get(
@@ -117,7 +117,7 @@ def download_client_cert(
     settings: SettingsDep,
 ) -> Response:
     """Вернуть PFX/P12-файл личного сертификата пользователя."""
-    cert = db.client_certificate_owned(cert_id, current_user.id)
+    cert = db.repos.certs.owned(cert_id, current_user.id)
     if cert is None:
         raise HTTPException(status_code=404, detail="Сертификат не найден")
     store = MTLSStore(settings.data_dir)
@@ -144,6 +144,6 @@ def revoke_client_cert(
     db: Annotated[Database, Depends(get_db)],
 ) -> dict:
     """Отозвать клиентский сертификат текущего пользователя."""
-    if not db.revoke_client_certificate(cert_id, current_user.id):
+    if not db.repos.certs.revoke(cert_id, current_user.id):
         raise HTTPException(status_code=404, detail="Сертификат не найден")
     return {"ok": True, "message": "Сертификат отозван"}

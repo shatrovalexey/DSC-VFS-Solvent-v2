@@ -247,7 +247,7 @@ class KeyRingServer:
     def _decrypt_account(self, user_id: int, account_id: int) -> dict:
         """Расшифровать пароль аккаунта ключом пользователя (ключ не выдаётся)."""
         user_key = self._require_key(user_id)
-        account = self.db.account(account_id, user_id)
+        account = self.db.repos.accounts.get(account_id, user_id)
         if account is None:
             raise UserKeyError(f"аккаунт не найден: {account_id}")
         if not account.password_cipher:
@@ -257,7 +257,7 @@ class KeyRingServer:
 
     def _reencrypt_passwords(self, user_id: int, old_key: str, new_key: str) -> int:
         """Перешифровать пароли всех аккаунтов пользователя новым ключом."""
-        accounts = self.db.list_accounts(user_id)
+        accounts = self.db.repos.accounts.list(user_id)
         reencrypted = 0
         with self.db.session() as session:
             from dsc_vfs_solvent.models import Account
