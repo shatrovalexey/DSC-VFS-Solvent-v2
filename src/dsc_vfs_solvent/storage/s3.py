@@ -178,8 +178,8 @@ class S3Driver(StorageDriver):
         return True
 
     def _do_store(self, message: bytes) -> str:
-        key = hashlib.sha256(message).hexdigest()
         payload_hash = hashlib.sha256(message).hexdigest()
+        key = payload_hash
         request = urllib.request.Request(self._object_url(key), data=message, method="PUT")
         try:
             self._sign(request, payload_hash, body=message, content_type="application/octet-stream")

@@ -23,8 +23,10 @@ from dsc_vfs_solvent.storage.base import (
     DEFAULT_ACCOUNT_PATH,
     StorageDriver,
     StorageError,
+    http_delete_ignore404,
     http_endpoint,
     http_error,
+    http_read_body,
     open_url,
 )
 
@@ -84,22 +86,19 @@ class WebDAVDriver(StorageDriver):
 
     def _do_fetch(self, remote_id: str) -> bytes:
         request = self._request(remote_id, "GET")
-        try:
-            with open_url(request, timeout=(self.timeout_op or 300)) as resp:
-                return resp.read()
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise self._error("ошибка чтения", exc) from exc
+        return http_read_body(
+            request, (self.timeout_op or 300),
+            lambda exc: self._error("ошибка чтения", exc),
+            open_fn=open_url,
+        )
 
     def _do_purge(self, remote_id: str) -> bool:
         request = self._request(remote_id, "DELETE")
-        try:
-            open_url(request, timeout=(self.timeout_op or 300))
-        except urllib.error.HTTPError as exc:
-            if exc.code != 404:
-                raise self._error("ошибка удаления", exc) from exc
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise self._error("ошибка удаления", exc) from exc
-        return True
+        return http_delete_ignore404(
+            request, (self.timeout_op or 300),
+            lambda exc: self._error("ошибка удаления", exc),
+            open_fn=open_url,
+        )
 
     def finish(self) -> None:
         # HTTP без состояния — закрывать нечего.

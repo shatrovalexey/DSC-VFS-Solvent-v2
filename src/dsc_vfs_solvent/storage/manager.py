@@ -147,6 +147,100 @@ class StorageManager:
         finally:
             driver.finish()
 
+    def _fetch_decrypt_verify(self, driver, node: FileNode) -> bytes:
+        """Прочитать часть с драйвера, расшифровать и проверить целостность.
+
+        Общая для миграции и репликации последовательность: fetch → decrypt
+        (пароль части) → контроль суммы SHA-256 при расхождении бросает
+        `StorageError`. Возвращает расшифрованные байты части.
+        """
+        payload = driver.fetch(node.remote_id)
+        data = crypto.decrypt_cfb(
+            payload, self._decrypt_node_password(node.password)
+        )
+        if node.checksum:
+            actual = hashlib.sha256(data).hexdigest()
+            if actual != node.checksum:
+                raise StorageError(
+                    f"Контрольная сумма части {node.position} не совпадает "
+                    f"(ожидалось {node.checksum}, получено {actual})"
+                )
+        return data
+
+    def _add_file_node(
+        self,
+        file_id: str,
+        account_id: int,
+        remote_id: str,
+        password: str,
+        checksum: str | None,
+        position: int,
+    ) -> None:
+        """Создать запись части в БД после успешного сохранения remote.
+
+        Единый способ добавить `FileNode`: remote-часть уже записана во
+        внешнее хранилище, сюда кладётся её связка с файлом и аккаунтом.
+        Пароль части шифруется серверным master-ключом.
+        """
+        with self.db.session() as session:
+            session.add(
+                FileNode(
+                    file_item_id=file_id,
+                    account_id=account_id,
+                    remote_id=remote_id,
+                    password=self._encrypt_node_password(password),
+                    checksum=checksum,
+                    position=position,
+                )
+            )
+            session.flush()
+
+    def _set_replication(self, file_id: str, user_id: int, level: str) -> None:
+        """Обновить поле `replication` файла на заданный уровень.
+
+        Безопасно: не трогает файл, если он исчез или принадлежит другому
+        пользователю. Общий для replicate_file/dereplicate_file.
+        """
+        with self.db.session() as session:
+            db_item = session.get(FileItem, file_id)
+            if db_item is not None and db_item.user_id == user_id:
+                db_item.replication = level
+
+    def _purge_nodes(
+        self,
+        nodes: list[FileNode],
+        user_id: int,
+        ignore_errors: bool = False,
+    ) -> None:
+        """Удалить remote-части набора узлов с переиспользованием соединений.
+
+        Драйверы создаются по одному на аккаунт и переиспользуются между
+        узлами (эффективнее, чем prepare() на каждую часть). При
+        `ignore_errors=True` ошибка удаления отдельной части не прерывает
+        остальные; иначе первая ошибка пробрасывается.
+        """
+        connections: dict[int, StorageDriver] = {}
+        try:
+            for node in nodes:
+                account = self.db.repos.accounts.get(node.account_id, user_id)
+                if account is None:
+                    continue
+                try:
+                    driver = connections.get(account.id)
+                    if driver is None:
+                        driver = self._driver_factory(account).prepare()
+                        connections[account.id] = driver
+                    driver.purge(node.remote_id)
+                except Exception:
+                    if not ignore_errors:
+                        raise
+        finally:
+            for driver in connections.values():
+                try:
+                    driver.finish()
+                except Exception:  # noqa: BLE001
+                    pass
+
     # -- Переиспользование авторизованных драйверов -------------------------
 
     class _DriverPool:
@@ -598,16 +692,10 @@ class StorageManager:
                     },
                 )["remote_id"])
             except BaseException as exc:
-                duration_ms = int((time.monotonic() - started) * 1000)
-                if user_id is not None:
-                    self._log_attempt(
-                        user_id, file_id, position, account_id or account.id,
-                        driver_name, "fail", attempt, str(exc), duration_ms,
-                    )
-                    if self._is_availability_failure(exc):
-                        self._mark_unavailable(
-                            account_id or account.id, user_id, exc
-                        )
+                self._log_store_failure(
+                    user_id, file_id, position, account_id or account.id,
+                    driver_name, attempt, exc, started,
+                )
                 raise
         else:
             driver, lock = pool.get(account)
@@ -615,30 +703,17 @@ class StorageManager:
                 with lock:
                     remote_id = driver.store(payload)
             except BaseException as exc:
-                duration_ms = int((time.monotonic() - started) * 1000)
-                if user_id is not None:
-                    self._log_attempt(
-                        user_id, file_id, position, account_id or account.id,
-                        driver_name, "fail", attempt, str(exc), duration_ms,
-                    )
-                    if self._is_availability_failure(exc):
-                        self._mark_unavailable(
-                            account_id or account.id, user_id, exc
-                        )
+                self._log_store_failure(
+                    user_id, file_id, position, account_id or account.id,
+                    driver_name, attempt, exc, started,
+                )
                 raise
         duration_ms = int((time.monotonic() - started) * 1000)
         try:
-            with self.db.session() as session:
-                node = FileNode(
-                    file_item_id=file_id,
-                    account_id=account.id,
-                    remote_id=remote_id,
-                    password=self._encrypt_node_password(password),
-                    checksum=hashlib.sha256(chunk).hexdigest(),
-                    position=position,
-                )
-                session.add(node)
-                session.flush()
+            self._add_file_node(
+                file_id, account.id, remote_id, password,
+                hashlib.sha256(chunk).hexdigest(), position,
+            )
         except BaseException:
             # Часть уже записана во внешнее хранилище, а запись в БД не
             # удалась — компенсируем: пробуем удалить remote-часть.
@@ -697,22 +772,37 @@ class StorageManager:
                 driver,
             )
 
+    def _log_store_failure(
+        self,
+        user_id: int | None,
+        file_id: str,
+        position: int,
+        account_id: int | None,
+        driver_name: str,
+        attempt: int,
+        exc: BaseException,
+        started: float,
+    ) -> None:
+        """Зафиксировать неудачную попытку сохранения части (лог + метка).
+
+        Общий хвост обеих веток `_store_chunk_once` (worker и inline): пишет
+        запись в журнал попыток и, если сбой похож на недоступность хранилища,
+        помечает аккаунт недоступным.
+        """
+        duration_ms = int((time.monotonic() - started) * 1000)
+        if user_id is not None:
+            self._log_attempt(
+                user_id, file_id, position, account_id,
+                driver_name, "fail", attempt, str(exc), duration_ms,
+            )
+            if self._is_availability_failure(exc):
+                self._mark_unavailable(account_id, user_id, exc)
+
     def _cleanup_failed_store(self, file_id: str, user_id: int) -> None:
         """Best-effort очистка при неудачном сохранении: удалить remote-части и FileItem."""
         try:
             nodes = self.db.repos.nodes.for_file(file_id, user_id)
-            for node in nodes:
-                try:
-                    account = self.db.repos.accounts.get(node.account_id, user_id)
-                    if account is None:
-                        continue
-                    driver = self._driver_factory(account).prepare()
-                    try:
-                        driver.purge(node.remote_id)
-                    finally:
-                        driver.finish()
-                except Exception:  # noqa: BLE001
-                    pass
+            self._purge_nodes(nodes, user_id, ignore_errors=True)
             with self.db.session() as session:
                 item = session.get(FileItem, file_id)
                 if item is not None:
@@ -936,23 +1026,7 @@ class StorageManager:
                     },
                 )
         else:
-            connections: dict[int, StorageDriver] = {}
-            try:
-                for node in nodes:
-                    account = self.db.repos.accounts.get(node.account_id, user_id)
-                    if account is None:
-                        continue
-                    driver = connections.get(account.id)
-                    if driver is None:
-                        driver = self._driver_factory(account).prepare()
-                        connections[account.id] = driver
-                    driver.purge(node.remote_id)
-            finally:
-                for driver in connections.values():
-                    try:
-                        driver.finish()
-                    except Exception:  # noqa: BLE001
-                        pass
+            self._purge_nodes(nodes, user_id)
 
         with self.db.session() as session:
             item = session.get(FileItem, file_id)
@@ -1034,18 +1108,8 @@ class StorageManager:
                     driver = self._driver_factory(target).prepare()
                     target_drivers[target.id] = driver
 
-                payload = source_driver.fetch(node.remote_id)
-                data = crypto.decrypt_cfb(
-                    payload, self._decrypt_node_password(node.password)
-                )
-                # Проверка целостности расшифрованной части перед переносом.
-                if node.checksum:
-                    actual = hashlib.sha256(data).hexdigest()
-                    if actual != node.checksum:
-                        raise StorageError(
-                            f"Контрольная сумма части {node.position} не совпадает "
-                            f"(ожидалось {node.checksum}, получено {actual})"
-                        )
+                # Читаем источник, расшифровываем и проверяем целостность.
+                data = self._fetch_decrypt_verify(source_driver, node)
                 password = crypto.new_password()
                 new_payload = crypto.encrypt_cfb(data, password)
                 new_remote_id = driver.store(new_payload)
@@ -1164,17 +1228,7 @@ class StorageManager:
                 source_driver, source_lock = pool.get(source_account)
                 src_node = positions[position][0]
                 with source_lock:
-                    payload = source_driver.fetch(src_node.remote_id)
-                data = crypto.decrypt_cfb(
-                    payload, self._decrypt_node_password(src_node.password)
-                )
-                if src_node.checksum:
-                    actual = hashlib.sha256(data).hexdigest()
-                    if actual != src_node.checksum:
-                        raise StorageError(
-                            f"Контрольная сумма части {position} не совпадает "
-                            f"(ожидалось {src_node.checksum}, получено {actual})"
-                        )
+                    data = self._fetch_decrypt_verify(source_driver, src_node)
 
                 for account in take:
                     driver, lock = pool.get(account)
@@ -1182,18 +1236,10 @@ class StorageManager:
                     new_payload = crypto.encrypt_cfb(data, password)
                     with lock:
                         remote_id = driver.store(new_payload)
-                    with self.db.session() as session:
-                        session.add(
-                            FileNode(
-                                file_item_id=file_id,
-                                account_id=account.id,
-                                remote_id=remote_id,
-                                password=self._encrypt_node_password(password),
-                                checksum=src_node.checksum,
-                                position=position,
-                            )
-                        )
-                        session.flush()
+                    self._add_file_node(
+                        file_id, account.id, remote_id, password,
+                        src_node.checksum, position,
+                    )
                     accounts_used[position].add(account.id)
                     added += 1
         finally:
@@ -1201,10 +1247,7 @@ class StorageManager:
 
         # Обновляем уровень репликации файла (только вверх).
         if added:
-            with self.db.session() as session:
-                db_item = session.get(FileItem, file_id)
-                if db_item is not None and db_item.user_id == user_id:
-                    db_item.replication = level
+            self._set_replication(file_id, user_id, level)
         log.info(
             "Повышен уровень репликации файла id=%s до %s, добавлено копий: %s",
             file_id, level, added,
@@ -1299,10 +1342,7 @@ class StorageManager:
 
         # Обновляем уровень репликации файла.
         if removed:
-            with self.db.session() as session:
-                db_item = session.get(FileItem, file_id)
-                if db_item is not None and db_item.user_id == user_id:
-                    db_item.replication = level
+            self._set_replication(file_id, user_id, level)
         log.info(
             "Понижен уровень репликации файла id=%s до %s, удалено копий: %s",
             file_id, level, removed,

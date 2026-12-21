@@ -78,9 +78,6 @@ class SMBDriver(StorageDriver):
         except Exception:  # noqa: BLE001
             return False
 
-    def _store(self, message: bytes) -> str:
-        return self._do_store(message)
-
     def _do_store(self, message: bytes) -> str:
         remote_id = self._new_remote_id()
         path = self._resource_url(DEFAULT_ACCOUNT_PATH, remote_id)

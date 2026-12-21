@@ -36,7 +36,12 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from dsc_vfs_solvent.storage.base import StorageDriver, StorageError, open_url
+from dsc_vfs_solvent.storage.base import (
+    StorageDriver,
+    StorageError,
+    http_read_body,
+    open_url,
+)
 
 VK_API = "https://api.vk.com/method"
 VK_VERSION = "5.131"
@@ -141,11 +146,11 @@ class VKDriver(StorageDriver):
         if not url:
             raise StorageError(f"VK: не удалось получить ссылку на документ {remote_id}")
         request = urllib.request.Request(url, method="GET")
-        try:
-            with open_url(request, timeout=(self.timeout_op or 120)) as r:
-                return r.read()
-        except (urllib.error.URLError, OSError, ValueError) as exc:
-            raise StorageError(f"VK: чтение документа: {exc}") from exc
+        return http_read_body(
+            request, (self.timeout_op or 120),
+            lambda exc: StorageError(f"VK: чтение документа: {exc}"),
+            open_fn=open_url,
+        )
 
     def _do_purge(self, remote_id: str) -> bool:
         if "_" not in remote_id:

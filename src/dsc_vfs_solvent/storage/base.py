@@ -63,6 +63,47 @@ def http_error(label: str, prefix: str, exc: Exception) -> StorageError:
     return StorageError(f"{label}: {prefix}: {exc}{status}")
 
 
+def http_read_body(
+    request: urllib.request.Request,
+    timeout: int | None,
+    error_factory: Callable[[Exception], StorageError],
+    open_fn: Callable = open_url,
+) -> bytes:
+    """Прочитать тело HTTP-ответа и обернуть сетевые ошибки в StorageError.
+
+    Общий для fetch HTTP-драйверов (S3 / WebDAV / VK): открывает запрос,
+    читает `resp.read()`, а ошибки сети/протокола (URLError, OSError,
+    ValueError) превращает в `StorageError` через `error_factory`.
+    """
+    try:
+        with open_fn(request, timeout) as resp:
+            return resp.read()
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise error_factory(exc) from exc
+
+
+def http_delete_ignore404(
+    request: urllib.request.Request,
+    timeout: int | None,
+    error_factory: Callable[[Exception], StorageError],
+    open_fn: Callable = open_url,
+) -> bool:
+    """Удалить объект HTTP-методом DELETE, считая HTTP 404 успехом.
+
+    Общий для purge S3/WebDAV: 404 означает, что объект уже отсутствует, —
+    удаление считается успешным. Любые другие ошибки сети/протокола
+    превращаются в `StorageError` через `error_factory`.
+    """
+    try:
+        open_fn(request, timeout)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise error_factory(exc) from exc
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        raise error_factory(exc) from exc
+    return True
+
+
 def new_blob_remote_id(stat: Callable[[str], object]) -> str:
     """Сгенерировать уникальное имя `dsc_<hex>.blob` для части файла.
 

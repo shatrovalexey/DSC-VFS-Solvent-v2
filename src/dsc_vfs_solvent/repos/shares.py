@@ -30,20 +30,11 @@ class ShareRepo(BaseRepo):
                 token=token,
                 account_passwords_cipher=account_passwords_cipher,
             )
-            s.add(link)
-            s.flush()
-            s.refresh(link)
-            return link
+            return self._add_and_refresh(s, link)
 
     def owned(self, link_id: int, user_id: int) -> PublicLink | None:
         """Ссылка по id, принадлежащая пользователю."""
-        with self.session() as s:
-            return s.scalar(
-                select(PublicLink).where(
-                    PublicLink.id == link_id,
-                    PublicLink.user_id == user_id,
-                )
-            )
+        return self._get_owned(PublicLink, link_id, user_id)
 
     def list_for_user(self, user_id: int) -> list[PublicLink]:
         """Все публичные ссылки пользователя (новые первыми)."""

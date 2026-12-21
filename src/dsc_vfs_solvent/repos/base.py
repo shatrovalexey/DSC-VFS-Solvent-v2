@@ -35,3 +35,15 @@ class BaseRepo:
     def _get(self, model: type, item_id):
         """Получить объект по первичному ключу в управляемой сессии."""
         return self._db.get(model, item_id)
+
+    def _add_and_refresh(self, session: Session, obj):
+        """Добавить объект в сессию, flush и обновить его свежими данными (refresh).
+
+        Единый способ создания с авто-получением первичного ключа и
+        сгенерированных значений (например `id`/даты), используемый
+        репозиториями (folders/shares/certs/tasks).
+        """
+        session.add(obj)
+        session.flush()
+        session.refresh(obj)
+        return obj

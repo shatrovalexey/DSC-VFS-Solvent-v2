@@ -459,13 +459,18 @@ def test_smb_store_fetch_purge(monkeypatch):
 
     assert drv.prepare() is drv
 
-    # store: _new_remote_id вызывает stat, который должен бросать («имя свободно»).
-    smb.stat.side_effect = OSError("ENOENT")
+    # store: сначала драйвер проверяет подключение (stat каталога _vfs → ok),
+    # затем генерирует имя части — stat имени должен бросить («имя свободно»).
+    def fake_stat(path):
+        if str(path).rstrip("/").endswith("_vfs"):
+            return True
+        raise OSError("ENOENT")
+
+    smb.stat.side_effect = fake_stat
     rid = drv.store(data_in)
     assert rid
 
     # fetch
-    smb.stat.side_effect = None
     fh.read.return_value = data_in
     assert drv.fetch(rid) == data_in
 

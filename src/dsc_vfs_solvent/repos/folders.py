@@ -20,13 +20,7 @@ class FolderRepo(BaseRepo):
 
     def get(self, folder_id: str, user_id: int) -> Folder | None:
         """Папка пользователя по id (проверяет владельца)."""
-        with self.session() as s:
-            return s.scalar(
-                select(Folder).where(
-                    Folder.id == folder_id,
-                    Folder.user_id == user_id,
-                )
-            )
+        return self._get_owned(Folder, folder_id, user_id)
 
     def path(self, folder_id: str, user_id: int) -> str:
         """Строковый путь папки от корня (например "work/reports").
@@ -61,10 +55,7 @@ class FolderRepo(BaseRepo):
             raise ValueError("Имя папки не может быть пустым")
         with self.session() as s:
             folder = Folder(user_id=user_id, name=name, parent_id=parent_id)
-            s.add(folder)
-            s.flush()
-            s.refresh(folder)
-            return folder
+            return self._add_and_refresh(s, folder)
 
     def rename(self, folder_id: str, user_id: int, new_name: str) -> Folder | None:
         """Переименовать папку (обновляет пути дочерних папок и файлов)."""

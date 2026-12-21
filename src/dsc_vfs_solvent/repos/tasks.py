@@ -23,9 +23,7 @@ class TaskRepo(BaseRepo):
                 replication=replication,
                 status="pending",
             )
-            s.add(task)
-            s.flush()
-            return task
+            return self._add_and_refresh(s, task)
 
     def fail_stuck(self) -> list[int]:
         """Пометить «зависшие» задачи загрузки как failed.
@@ -80,13 +78,7 @@ class TaskRepo(BaseRepo):
 
     def get(self, task_id: int, user_id: int) -> UploadTask | None:
         """Задача загрузки пользователя (по task_id + владельцу)."""
-        with self.session() as s:
-            return s.scalar(
-                select(UploadTask).where(
-                    UploadTask.id == task_id,
-                    UploadTask.user_id == user_id,
-                )
-            )
+        return self._get_owned(UploadTask, task_id, user_id)
 
     def count_active(self, user_id: int) -> int:
         """Число активных (pending/running) задач загрузки пользователя.

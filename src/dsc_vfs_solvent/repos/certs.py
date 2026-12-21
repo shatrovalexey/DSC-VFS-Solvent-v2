@@ -45,10 +45,7 @@ class CertRepo(BaseRepo):
                 label=label,
                 expires_at=expires_at,
             )
-            s.add(cert)
-            s.flush()
-            s.refresh(cert)
-            return cert
+            return self._add_and_refresh(s, cert)
 
     def by_fingerprint(self, fingerprint: str) -> ClientCertificate | None:
         """Активный (не отозванный) клиентский сертификат по отпечатку.
@@ -68,13 +65,7 @@ class CertRepo(BaseRepo):
 
     def owned(self, cert_id: int, user_id: int) -> ClientCertificate | None:
         """Сертификат по id, принадлежащий пользователю."""
-        with self.session() as s:
-            return s.scalar(
-                select(ClientCertificate).where(
-                    ClientCertificate.id == cert_id,
-                    ClientCertificate.user_id == user_id,
-                )
-            )
+        return self._get_owned(ClientCertificate, cert_id, user_id)
 
     def list_for_user(self, user_id: int) -> list[ClientCertificate]:
         """Все клиентские сертификаты пользователя (новые первыми)."""
