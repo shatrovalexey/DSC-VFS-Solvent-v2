@@ -74,7 +74,6 @@ def _build(driver: str, creds: dict, op_retries: int = 1):
         chunk_size=1 << 20,
         op_retries=op_retries,
         retry_delay=0.2,
-        proxy_url="",
     )
 
 
