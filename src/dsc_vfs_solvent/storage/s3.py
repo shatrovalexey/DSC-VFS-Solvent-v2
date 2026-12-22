@@ -33,7 +33,6 @@ from dsc_vfs_solvent.storage.base import (
     StorageError,
     http_endpoint,
     http_error,
-    open_url,
 )
 
 # Регион по умолчанию, если его невозможно вывести из endpoint-хоста.
@@ -76,7 +75,6 @@ class S3Driver(StorageDriver):
         request: urllib.request.Request,
         payload_hash: str,
         *,
-        body: bytes,
         content_type: str | None = None,
     ) -> None:
         """Подписать запрос AWS SigV4 и добавить заголовки авторизации.
@@ -152,9 +150,25 @@ class S3Driver(StorageDriver):
             request.add_header("Content-Type", content_type)
         request.add_header("Authorization", authorization)
 
+    def _prepare_request(self, request: urllib.request.Request) -> None:
+        """Подписать запрос SigV4 (по умолчанию — no-op в базовом драйвере).
+
+        Подпись считается по телу запроса (`request.data`), поэтому общий
+        `_open` в базовом классе вызывается перед отправкой автоматически.
+        """
+        data = request.data or b""
+        payload_hash = hashlib.sha256(data).hexdigest()
+        # Только PUT несёт тело — для остальных методов Content-Type не шлём.
+        content_type = (
+            "application/octet-stream"
+            if request.get_method() == "PUT" and data
+            else None
+        )
+        self._sign(request, payload_hash, content_type=content_type)
+
     def _open(self, request: urllib.request.Request, timeout: int | None = None):
-        """Выполнить HTTP-запрос (прокси — через хук/плугин)."""
-        return open_url(
+        """Подготовить (подписать) и отправить запрос."""
+        return super()._open(
             request,
             timeout=(timeout if timeout is not None else (self.timeout_op or 60)),
         )
@@ -168,7 +182,6 @@ class S3Driver(StorageDriver):
             method="HEAD",
         )
         try:
-            self._sign(request, hashlib.sha256(b"").hexdigest(), body=b"")
             self._open(request, timeout=(self.timeout_connect or 30))
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise StorageError(f"S3: не удалось подключиться: {exc}") from exc
@@ -178,11 +191,9 @@ class S3Driver(StorageDriver):
         return True
 
     def _do_store(self, message: bytes) -> str:
-        payload_hash = hashlib.sha256(message).hexdigest()
-        key = payload_hash
+        key = hashlib.sha256(message).hexdigest()
         request = urllib.request.Request(self._object_url(key), data=message, method="PUT")
         try:
-            self._sign(request, payload_hash, body=message, content_type="application/octet-stream")
             self._open(request)
         except (urllib.error.URLError, OSError, ValueError) as exc:
             raise self._error("ошибка сохранения", exc) from exc
@@ -191,7 +202,6 @@ class S3Driver(StorageDriver):
     def _do_fetch(self, remote_id: str) -> bytes:
         request = urllib.request.Request(self._object_url(remote_id), method="GET")
         try:
-            self._sign(request, hashlib.sha256(b"").hexdigest(), body=b"")
             with self._open(request) as resp:
                 return resp.read()
         except (urllib.error.URLError, OSError, ValueError) as exc:
@@ -200,7 +210,6 @@ class S3Driver(StorageDriver):
     def _do_purge(self, remote_id: str) -> bool:
         request = urllib.request.Request(self._object_url(remote_id), method="DELETE")
         try:
-            self._sign(request, hashlib.sha256(b"").hexdigest(), body=b"")
             self._open(request)
         except urllib.error.HTTPError as exc:
             # 404 — объект уже отсутствует, считаем удалением успешным.

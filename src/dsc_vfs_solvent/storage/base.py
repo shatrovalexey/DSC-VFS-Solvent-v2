@@ -259,6 +259,19 @@ class StorageDriver(ABC):
             )
             self.prepare()
 
+    def _prepare_request(self, request: urllib.request.Request) -> None:
+        """Подготовить HTTP-запрос к отправке (no-op по умолчанию).
+
+        Драйверы с постобработкой запроса (подпись SigV4, аутентификация
+        заголовком и т.п.) переопределяют метод и добавляют необходимые
+        заголовки/тело до отправки.
+        """
+
+    def _open(self, request: urllib.request.Request, timeout: int | None = None):
+        """Подготовить запрос и отправить его через общий хук HTTP-открытия."""
+        self._prepare_request(request)
+        return open_url(request, timeout=timeout)
+
     def store(self, message: bytes) -> str:
         """Сохранить часть файла, вернуть идентификатор в хранилище."""
         return self._store(message)
