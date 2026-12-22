@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
-
 from sqlalchemy import func, select
 
 from dsc_vfs_solvent.models import Account, FileNode
@@ -44,27 +42,6 @@ class AccountRepo(BaseRepo):
                 .order_by(Account.id)
             )
             return list(s.scalars(stmt))
-
-    def set_available(
-        self,
-        account_id: int,
-        user_id: int,
-        available: bool | None,
-        last_error: str | None = None,
-    ) -> None:
-        """Записать метку доступности аккаунта (available/checked_at/error).
-
-        Вызывается фоновой проверкой, кнопкой «Проверить/перепроверить» и при
-        сбое аккаунта во время загрузки/выгрузки. Авто-коммит через сессию.
-        """
-        now = dt.datetime.now(dt.UTC)
-        with self.session() as s:
-            account = s.get(Account, account_id)
-            if account is None or account.user_id != user_id:
-                return
-            account.available = available
-            account.last_checked_at = now
-            account.last_error = last_error
 
     def count_nodes(self, account_id: int) -> int:
         """Количество частей файлов, размещённых в аккаунте."""

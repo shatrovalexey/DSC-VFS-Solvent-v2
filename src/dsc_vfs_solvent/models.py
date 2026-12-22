@@ -226,19 +226,6 @@ class Account(Base):
     timeout_connect: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # Таймаут одной операции (store/fetch/purge), секунды (0 — дефолт по типу).
     timeout_op: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    # Доступность аккаунта (последняя известная проверка): None — ещё не
-    # проверялся (или проверка не выполнялась), True — жив, False — найден
-    # недоступным/сбойным. Отличается от `enabled` (ручной включатель
-    # пользователя): `available` меняется автоматически фоном/при сбое и
-    # вручную через «Проверить/перепроверить». Недоступные аккаунты не
-    # выбираются при загрузке/выгрузке, независимо от `enabled`.
-    available: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    # Момент последней проверки доступности.
-    last_checked_at: Mapped[dt.datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    # Текст последней ошибки при проверке/сбое (причина недоступности).
-    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Дата и время создания записи аккаунта.
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

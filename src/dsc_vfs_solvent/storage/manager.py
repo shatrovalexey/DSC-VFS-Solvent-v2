@@ -373,62 +373,11 @@ class StorageManager:
 
     def _enabled_accounts(self, user_id: int) -> list[Account]:
         accounts = [
-            a
-            for a in self.db.repos.accounts.list(user_id)
-            if a.enabled and a.available is not False
+            a for a in self.db.repos.accounts.list(user_id) if a.enabled
         ]
         if not accounts:
             raise StorageError("Нет доступных учётных записей хранилищ")
         return accounts
-
-    @staticmethod
-    def _is_availability_failure(exc: BaseException) -> bool:
-        """Считать ли ошибку признаком недоступности аккаунта.
-
-        Сетевые/авторизационные сбои (недоступен хост, таймаут соединения,
-        отказ в аутентификации) помечают аккаунт как `available=False`. Бизнес-
-        ошибки хранилища (не сохранённая часть, конфликт пути и т.п.) не
-        означают, что аккаунт недоступен, — их не засчитываем.
-        """
-        if isinstance(exc, (ConnectionError, OSError, TimeoutError)):
-            return True
-        if isinstance(exc, StorageError):
-            msg = str(exc).lower()
-            return any(
-                token in msg
-                for token in (
-                    "не удалось подключиться",
-                    "connection",
-                    "timeout",
-                    "timed out",
-                    "auth",
-                    "authentication",
-                    "login",
-                    "refused",
-                    "недоступен",
-                    "разрешить",
-                )
-            )
-        return False
-
-    def _mark_unavailable(
-        self, account_id: int, user_id: int, error: BaseException
-    ) -> None:
-        """Пометить аккаунт недоступным (available=False) после сбоя.
-
-        Вызывается при сетевом/авторизационном сбое во время загрузки/выгрузки.
-        Работает на «лучших усилиях»: если пометка не удалась (например, БД
-        кратко недоступна) — только логируем, операцию не ломаем.
-        """
-        try:
-            self.db.repos.accounts.set_available(
-                account_id, user_id, False, str(error)[:1024]
-            )
-        except Exception:  # noqa: BLE001
-            log.warning(
-                "Не удалось пометить аккаунт id=%s недоступным: %s",
-                account_id, error,
-            )
 
     @staticmethod
     def _replicas_for(replication: str, account_count: int) -> int:
@@ -840,11 +789,10 @@ class StorageManager:
         exc: BaseException,
         started: float,
     ) -> None:
-        """Зафиксировать неудачную попытку сохранения части (лог + метка).
+        """Зафиксировать неудачную попытку сохранения части (лог).
 
         Общий хвост обеих веток `_store_chunk_once` (worker и inline): пишет
-        запись в журнал попыток и, если сбой похож на недоступность хранилища,
-        помечает аккаунт недоступным.
+        запись в журнал попыток.
         """
         duration_ms = int((time.monotonic() - started) * 1000)
         if user_id is not None:
@@ -852,8 +800,6 @@ class StorageManager:
                 user_id, file_id, position, account_id,
                 driver_name, "fail", attempt, str(exc), duration_ms,
             )
-            if self._is_availability_failure(exc):
-                self._mark_unavailable(account_id, user_id, exc)
 
     def _cleanup_failed_store(self, file_id: str, user_id: int) -> None:
         """Best-effort очистка при неудачном сохранении: удалить remote-части и FileItem."""
@@ -1014,8 +960,6 @@ class StorageManager:
                     # Сломанный драйвер закрываем и выбрасываем из пула — при
                     # следующем get он будет создан заново.
                     pool_get.drop(account.id)
-                    if self._is_availability_failure(exc):
-                        self._mark_unavailable(account.id, user_id, exc)
                     last_error = exc
             raise StorageError(
                 f"Не удалось скачать часть {position}: {last_error}"

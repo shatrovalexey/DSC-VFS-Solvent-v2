@@ -121,9 +121,6 @@ class AccountOut(BaseModel):
     login: str
     path: str
     enabled: bool
-    available: bool | None = None
-    last_checked_at: dt.datetime | None = None
-    last_error: str | None = None
     timeout_connect: int = 0
     timeout_op: int = 0
     created_at: dt.datetime
