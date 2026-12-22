@@ -162,8 +162,11 @@ class StorageManager:
         `StorageError`. Возвращает расшифрованные байты части.
         """
         payload = driver.fetch(node.remote_id)
-        data = crypto.decrypt_cfb(
-            payload, self._decrypt_node_password(node.password)
+        data = self._decrypt_chunk(
+            payload,
+            self._decrypt_node_password(node.password),
+            node.file_item_id,
+            node.position,
         )
         if node.checksum:
             actual = hashlib.sha256(data).hexdigest()
@@ -347,6 +350,26 @@ class StorageManager:
             return crypto.decrypt_node_password(stored, self.master_key)
         except Exception:  # noqa: BLE001
             return stored
+
+    @staticmethod
+    def _chunk_aad(file_id: str, position: int) -> bytes:
+        """AAD для аутентифицированного шифрования части (AES-256-GCM)."""
+        return f"{file_id}:{position}".encode()
+
+    def _encrypt_chunk(self, chunk: bytes, password: str, file_id: str, position: int) -> bytes:
+        """Зашифровать часть файла (AES-256-GCM с AAD, привязанный к файлу и позиции)."""
+        return crypto.encrypt_aead(chunk, password, self._chunk_aad(file_id, position))
+
+    def _decrypt_chunk(self, payload: bytes, password: str, file_id: str, position: int) -> bytes:
+        """Расшифровать часть файла.
+
+        Новые записи — AES-256-GCM с AAD (file_id:position). Старые записи —
+        AES-256-CFB без аутентификации и без AAD; они читаются насовсем
+        (режим обнаруживается по магии GCM1).
+        """
+        if crypto.is_aead_payload(payload):
+            return crypto.decrypt_aead(payload, password, self._chunk_aad(file_id, position))
+        return crypto.decrypt_cfb(payload, password)
 
     def _enabled_accounts(self, user_id: int) -> list[Account]:
         accounts = [
@@ -708,7 +731,7 @@ class StorageManager:
         ошибка всё равно пробрасывается.
         """
         password = crypto.new_password()
-        payload = crypto.encrypt_cfb(chunk, password)
+        payload = self._encrypt_chunk(chunk, password, file_id, position)
         driver_name = getattr(account, "driver", "") or ""
         started = time.monotonic()
         if self._worker_active() and user_id is not None:
@@ -1009,8 +1032,8 @@ class StorageManager:
 
         Возвращает путь к готовому файлу части. При активном worker-процессе
         скачивание ciphertext выполняется через него (транспорт), расшифровка
-        — здесь (`_decrypt_node_password` + `decrypt_cfb`): крипто-модель и
-        ключ части остаются в основном процессе.
+        — здесь (`_decrypt_node_password` + `_decrypt_chunk`): крипто-модель
+        и ключ части остаются в основном процессе.
         """
         if self._worker_active() and user_id:
             result = self.chunk_worker.dispatch(
@@ -1028,7 +1051,9 @@ class StorageManager:
             with lock:
                 payload = driver.fetch(node.remote_id)
         node_password = self._decrypt_node_password(node.password)
-        data = crypto.decrypt_cfb(payload, node_password)
+        data = self._decrypt_chunk(
+            payload, node_password, node.file_item_id, node.position
+        )
 
         part_path = tmp_dir / f"part-{node.position:08d}"
         with part_path.open("wb") as pf:
@@ -1145,7 +1170,9 @@ class StorageManager:
                 # Читаем источник, расшифровываем и проверяем целостность.
                 data = self._fetch_decrypt_verify(source_driver, node)
                 password = crypto.new_password()
-                new_payload = crypto.encrypt_cfb(data, password)
+                new_payload = self._encrypt_chunk(
+                    data, password, node.file_item_id, node.position
+                )
                 new_remote_id = driver.store(new_payload)
                 try:
                     source_driver.purge(node.remote_id)
@@ -1267,7 +1294,9 @@ class StorageManager:
                 for account in take:
                     driver, lock = pool.get(account)
                     password = crypto.new_password()
-                    new_payload = crypto.encrypt_cfb(data, password)
+                    new_payload = self._encrypt_chunk(
+                        data, password, file_id, position
+                    )
                     with lock:
                         remote_id = driver.store(new_payload)
                     self._add_file_node(

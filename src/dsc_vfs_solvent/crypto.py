@@ -2,7 +2,8 @@
 
 Замена устаревшего pycrypto на современный pycryptodome:
 
-* AES-256-CFB для шифрования частей файлов (обратная совместимость с v1.x).
+* AES-256-CFB для устаревших частей файлов (обратная совместимость с v1.x).
+* AES-256-GCM для новых частей файлов с AAD (file_id:position).
 * AES-256-GCM для шифрования конфигурации и паролей (аутентифицированное
   шифрование, защита от подмены данных).
 
@@ -83,6 +84,45 @@ def decrypt_gcm(payload: bytes, password: str) -> bytes:
     key = derive_key(password, salt)
     cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
     return cipher.decrypt_and_verify(ciphertext, tag)
+
+
+MAGIC_GCM = b"GCM1"
+
+
+def encrypt_aead(data: bytes, password: str, aad: bytes) -> bytes:
+    """Аутентифицированное шифрование части файла (AES-256-GCM) с AAD.
+
+    AAD привязывает шифротекст к файлу и позиции части: подмена позиции или
+    вставка шифротекста в другой файл приводит к отклонению расшифровки.
+    Формат: MAGIC | salt | nonce | tag | ciphertext.
+    """
+    salt = secrets.token_bytes(SALT_SIZE)
+    key = derive_key(password, salt)
+    nonce = secrets.token_bytes(12)
+    cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
+    cipher.update(aad)
+    ciphertext, tag = cipher.encrypt_and_digest(data)
+    return MAGIC_GCM + salt + nonce + tag + ciphertext
+
+
+def decrypt_aead(payload: bytes, password: str, aad: bytes) -> bytes:
+    """Расшифрование AES-256-GCM с проверкой AAD и тега."""
+    if len(payload) < len(MAGIC_GCM) or payload[: len(MAGIC_GCM)] != MAGIC_GCM:
+        raise ValueError("Неизвестный формат шифротекста (ожидался GCM1)")
+    rest = payload[len(MAGIC_GCM):]
+    salt = rest[:SALT_SIZE]
+    nonce = rest[SALT_SIZE : SALT_SIZE + 12]
+    tag = rest[SALT_SIZE + 12 : SALT_SIZE + 12 + 16]
+    ciphertext = rest[SALT_SIZE + 12 + 16 :]
+    key = derive_key(password, salt)
+    cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
+    cipher.update(aad)
+    return cipher.decrypt_and_verify(ciphertext, tag)
+
+
+def is_aead_payload(payload: bytes) -> bool:
+    """Проверить, что payload — формат GCM1 (а не устаревший CFB)."""
+    return len(payload) >= len(MAGIC_GCM) and payload[: len(MAGIC_GCM)] == MAGIC_GCM
 
 
 def new_password(length: int = 32) -> str:
