@@ -45,10 +45,17 @@ from dsc_vfs_solvent.storage.worker import (
 
 log = get_logger(__name__)
 
-# Ограничение количества одновременно обрабатываемых частей (буфер в памяти).
-# Каждая часть не превышает chunk_size, поэтому пиковое потребление RAM
-# ≈ max_pending * chunk_size, а не размер всего файла.
-MAX_PENDING = 32
+# Размер пула частей, одновременно находящихся в памяти при сохранении.
+# Если пул заполнен, отправляется произвольная часть из 2-х; на место
+# отправленной — следующая часть из потока. Размер части задаётся параметром
+# chunk_size, поэтому пиковая память пула ≈ CHUNK_POOL_SIZE * chunk_size.
+CHUNK_POOL_SIZE = 2
+
+# Максимум частей, запущенных в executor одновременно (не завершённых).
+# Когда лимит исчерпан, перед повторной отправкой ждём завершения хотя бы
+# одной части — это ограничивает пиковое число in-flight задач, чтобы
+# память не растёт линейно с размером файла.
+MAX_IN_FLIGHT = 32
 
 
 def _to_bytes(value) -> bytes:
@@ -64,7 +71,7 @@ class StorageManager:
     def __init__(
         self,
         db: Database,
-        chunk_size: int = 1024 * 1024,
+        chunk_size: int = 200 * 1024,
         driver_factory: Callable[[Account], StorageDriver] | None = None,
         driver_cache: DriverCache | None = None,
         master_key: str | None = None,
@@ -436,8 +443,11 @@ class StorageManager:
 
         `source` — бинарный поток с методом `read(n)` (файл, SpooledTemporaryFile,
         BytesIO). Файл читается частями по `chunk_size`; каждая часть шифруется
-        и отправляется в отдельном потоке. В памяти находится не более
-        MAX_PENDING частей одновременно.
+        и отправляется в отдельном потоке. В памяти одновременно находится не
+        более CHUNK_POOL_SIZE частей; при заполненном пуле отправляется
+        произвольная часть из него, на место отправленной — следующая из
+        потока, так что один чанк может пропускать несколько прочих.
+        Порядок отправки не важен: части собираются по FileNode.position.
 
         `replication` — уровень репликации частей (high/medium/low). Если
         отличен от "low", каждая часть дублируется на несколько включённых
@@ -464,6 +474,11 @@ class StorageManager:
         workers = self._workers(len(accounts) * 2)
         errors: list[BaseException] = []
         position = 0
+        submitted = 0
+        # Пул готовых к отправке частей (в памяти): если пул заполнен,
+        # отправляется произвольная часть из него; на место отправленной —
+        # следующая часть из потока. В конце потока пул опустошается.
+        pool_chunks: list[tuple[bytes, int]] = []
         pending: dict[Future, int] = {}
 
         try:
@@ -474,31 +489,23 @@ class StorageManager:
                 with ThreadPoolExecutor(
                     max_workers=workers, thread_name_prefix="vfs-store"
                 ) as pool_executor:
-                    while True:
-                        if errors:
-                            break
+                    # Заполняем начальный пул частей.
+                    while len(pool_chunks) < CHUNK_POOL_SIZE:
                         chunk = source.read(self.chunk_size)
                         if not chunk:
                             break
                         total += len(chunk)
                         checksum.update(chunk)
-                        future = pool_executor.submit(
-                            self._store_chunk,
-                            chunk,
-                            accounts,
-                            position,
-                            file_id,
-                            pool,
-                            replication,
-                            user_id,
-                        )
-                        pending[future] = position
+                        pool_chunks.append((chunk, position))
                         position += 1
-                        if progress_cb is not None:
-                            progress_cb(position)
 
-                        # Ограничиваем буфер: ждём завершения хотя бы одной части.
-                        if len(pending) >= MAX_PENDING:
+                    while pool_chunks:
+                        if errors:
+                            break
+
+                        # Ограничиваем число in-flight задач: ждём завершения
+                        # хотя бы одной части перед повторной отправкой.
+                        if len(pending) >= MAX_IN_FLIGHT:
                             done, _ = wait(pending, return_when=FIRST_COMPLETED)
                             for fut in done:
                                 try:
@@ -506,6 +513,33 @@ class StorageManager:
                                 except BaseException as exc:  # noqa: BLE001
                                     errors.append(exc)
                                 pending.pop(fut, None)
+
+                        # Отправляем произвольную часть из пула.
+                        idx = random.randrange(len(pool_chunks))
+                        chunk, pos = pool_chunks.pop(idx)
+                        submitted += 1
+                        future = pool_executor.submit(
+                            self._store_chunk,
+                            chunk,
+                            accounts,
+                            pos,
+                            file_id,
+                            pool,
+                            replication,
+                            user_id,
+                        )
+                        pending[future] = pos
+                        if progress_cb is not None:
+                            progress_cb(submitted)
+
+                        # На место отправленной части в пул — следующая
+                        # часть из потока (в конце потока пул просто не восполняется).
+                        chunk = source.read(self.chunk_size)
+                        if chunk:
+                            total += len(chunk)
+                            checksum.update(chunk)
+                            pool_chunks.append((chunk, position))
+                            position += 1
 
                     # Дожидаемся оставшихся задач.
                     for fut in as_completed(pending):

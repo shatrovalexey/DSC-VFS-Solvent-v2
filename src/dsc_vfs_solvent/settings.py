@@ -32,7 +32,7 @@ class AppSettings(BaseModel):
     db_password: str = ""
     db_name: str = "dsc_vfs_solvent"
     data_dir: Path = Path("data")
-    chunk_size: int = Field(default=1024 * 1024, ge=64 * 1024)
+    chunk_size: int = Field(default=200 * 1024, ge=64 * 1024)
     # Максимальное число одновременно обрабатываемых фоновых загрузок файлов.
     # Ограничивает число потоков воркеров и пиковое потребление соединений
     # к хранилищам и БД при параллельных upload-задачах.
