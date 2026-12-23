@@ -85,37 +85,15 @@ class AppSettings(BaseModel):
     # записи (POST/PATCH /api/accounts). Рекомендуется: отсекает неверные
     # данные до создания записи.
     verify_account_on_save: bool = Field(default=True)
-    # HTTP(S)-адрес сервиса «Ворота» (proxy gateway), который подбирает
-    # прокси для доступа к недоступным напрямую хостам хранилищ. Пусто —
-    # интеграция с прокси выключена (всё работает как раньше). Читается
-    # плугином `dsc_vfs_proxy`.
-    proxy_gateway_url: str = ""
-    # Адрес HTTP(S)-прокси (nginx-слой proxy-проекта) для доступа к HTTP-хранилищам
-    # (VK/WebDAV/S3), например "http://127.0.0.1:8080". Задаётся напрямую настройкой;
-    # если пусто — адрес пробуется получить у SDK «Ворот» (если SDK это умеет).
-    # Пусто и недоступно → прямое подключение без прокси.
-    proxy_nginx_url: str = ""
-    # Тип шлюза, запрашиваемый у «Ворот» через SDK get_gateway(type=...):
-    # "socks5" — единый SOCKS5-шлюз (по умолчанию), "mutex" — мультиплекс-шлюз
-    # (HTTP/HTTPS-хранилища). Пустой gateway_url → интеграция выключена.
-    proxy_mode: str = "socks5"
-    # Число прокси, запрашиваемых у «Ворот» на один целевой хост:порт.
-    proxy_pool_size: int = Field(default=5, ge=1, le=100)
-    # Максимальное число одновременно открытых соединений через прокси по всем
-    # пользователям. Жёсткий потолок, чтобы тысячи пользователей не открыли
-    # неограниченное число туннелей к прокси и не исчерпали дескрипторы.
-    proxy_max_connections: int = Field(default=200, ge=1, le=100_000)
-    # Срок жизни кэшированного прокси-соединения (секунды). Короткий TTL, т.к.
-    # прокси протухают быстрее прямых хостов; короткий TTL не копит туннели.
-    proxy_connect_ttl: int = Field(default=60, ge=1, le=3600)
-    # Имена/IP, которые НЕ проксировать через шлюз (например, адрес БД или
-    # внутренние сервисы). Через запятую. Помимо них всегда не проксируются
-    # приватные/loopback-адреса и сам адрес шлюза.
-    proxy_bypass: str = ""
+    # Имя расширения — пакет/модуль, подключаемый при старте через реестр
+    # хуков (см. `_bootstrap_extension` в api/deps.py). Пусто — ядро работает
+    # без внешних расширений. Расширение получает реестр хуков и настройки и
+    # само решает, что включить (например, HTTP-транспорт).
+    extension: str = ""
     # Изолированный worker-процесс для операций с частями файлов
     # (store/fetch/purge одной части) всегда запускается и используется;
-    # отдельного флага нет. Внутри worker безопасно применять прокси
-    # (nginx/SDK/перехват сокетов), не затрагивая основной процесс (БД/HTTP/SMTP).
+    # отдельного флага нет. Операции с частями выполняются в отдельном
+    # процессе, не затрагивая основной процесс (БД/HTTP/SMTP).
     # Запускать изолированный key-ring-процесс: хранитель user_key и RSA-ключей.
     # Он сам RSA-расшифровывает user_key из X-VFS-Key и расшифровывает пароли
     # аккаунтов; расшифрованный user_key не покидает key-ring. Пусто/False —
@@ -265,13 +243,7 @@ class AppSettings(BaseModel):
             "TOKEN_TTL_SECONDS": "token_ttl_seconds",
             "CODE_TTL_SECONDS": "code_ttl_seconds",
             "VERIFY_ACCOUNT_ON_SAVE": "verify_account_on_save",
-            "PROXY_GATEWAY_URL": "proxy_gateway_url",
-            "PROXY_NGINX_URL": "proxy_nginx_url",
-            "PROXY_MODE": "proxy_mode",
-            "PROXY_POOL_SIZE": "proxy_pool_size",
-            "PROXY_MAX_CONNECTIONS": "proxy_max_connections",
-            "PROXY_CONNECT_TTL": "proxy_connect_ttl",
-            "PROXY_BYPASS": "proxy_bypass",
+            "EXTENSION": "extension",
             "KEYRING_ENABLED": "keyring_enabled",
         }
         result: dict = {}

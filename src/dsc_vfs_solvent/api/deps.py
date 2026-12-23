@@ -608,23 +608,32 @@ def check_auth_rate(limiter: ratelimit.RateLimiter, key: str) -> None:
         )
 
 
-def _bootstrap_proxy_extension(settings: AppSettings) -> None:
-    """Лениво запустить плугин `dsc_vfs_proxy`, если он установлен.
+def _bootstrap_extension(settings: AppSettings) -> None:
+    """Лениво загрузить внешнее расширение, если оно указано.
 
-    Ядро не импортирует плугин жёстко: при его отсутствии (extra "proxy" не
-    установлен) ядро продолжает работать без прокси. Плугин подключает
-    HTTP-хук (`ProxyExtension.register`) и, если задан `proxy_gateway_url`,
-    включает SOCKS5-перехват сокетов (`enable_socks5`).
+    Ядро не знает о конкретном расширении: имя модуля читается из настройки
+    `extension` (env EXTENSION). Модуль обязан предоставлять функцию
+    `register(hooks, settings)`, которая настраивает хуки реестра
+    (`dsc_vfs_solvent.hooks`). При отсутствии модуля или функции ядро
+    работает напрямую — расширение просто не включено.
     """
-    try:
-        from dsc_vfs_proxy import ProxyExtension  # type: ignore[import-not-found]
-    except ImportError:
-        return  # плугин не установлен — ядро работает без прокси
-    from dsc_vfs_solvent.hooks import hooks
+    name = (settings.extension or "").strip()
+    if not name:
+        return
+    import importlib
 
-    ext = ProxyExtension(settings)
-    ext.register(hooks)        # HTTP-хук (nginx/SDK «Ворот»)
-    ext.enable_socks5()        # SOCKS5-перехват (если proxy_gateway_url задан)
+    try:
+        module = importlib.import_module(name)
+    except ImportError:
+        log.warning("Расширение %s не найдено — ядро работает без него", name)
+        return
+    register = getattr(module, "register", None)
+    if callable(register):
+        from dsc_vfs_solvent.hooks import hooks
+
+        register(hooks, settings)
+    else:
+        log.warning("Расширение %s не предоставляет register(hooks, settings)", name)
 
 
 def bootstrap(settings: AppSettings) -> None:
@@ -647,12 +656,12 @@ def bootstrap(settings: AppSettings) -> None:
     app_state.auth_limiter = ratelimit.RateLimiter(
         limit=settings.rate_limit_max, window=settings.rate_limit_window
     )
-    # Ленивый запуск плугина proxy (если установлен): HTTP-хук и, при заданном
-    # шлюзе, SOCKS5-перехват. Без плугина ядро работает без прокси.
-    _bootstrap_proxy_extension(settings)
+    # Ленивый запуск внешнего расширения (если указано в настройках): хуки
+    # реестра (http_open и т.п.). Без расширения ядро работает напрямую.
+    _bootstrap_extension(settings)
     # Изолированный worker-процесс для операций с частями файлов (всегда).
-    # Выполняет store/fetch/purge части в отдельном процессе — внутри безопасно
-    # применять прокси, не затрагивая основной процесс (БД/HTTP/SMTP).
+    # Выполняет store/fetch/purge части в отдельном процессе, не затрагивая
+    # основной процесс (БД/HTTP/SMTP).
     worker = ChunkWorkerClient(settings)
     app_state.chunk_worker = worker
     worker.start()

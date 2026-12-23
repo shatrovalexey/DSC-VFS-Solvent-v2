@@ -7,8 +7,8 @@ HTTPS с HTTP Basic Auth, методы WebDAV/HTTP: PUT (сохранение), 
 
 Реализация на стандартной библиотеке (urllib.request) — новых зависимостей
 не добавляет. Так как HTTP-взаимодействие без сохранения состояния, метод
-`_is_connected` всегда возвращает True, а `finish` — no-op. Прокси (nginx-слой
-proxy-проекта) ядро не знает: за всё отвечает плугин через хук `http_open`.
+`_is_connected` всегда возвращает True, а `finish` — no-op. Транспортные
+детали (прокси, каналы и т.п.) плугин подключает через хук `http_open`.
 """
 
 from __future__ import annotations

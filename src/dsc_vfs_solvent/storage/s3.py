@@ -14,8 +14,8 @@ hmac), без внешних SDK. Используются методы HTTP: HE
 * `port` — порт endpoint (0 — использовать 443/HTTPS).
 
 HTTP-взаимодействие без сохранения состояния: `_is_connected` всегда True,
-`finish` — no-op. При заданном `proxy_url` запросы идут через nginx-прокси
-(общий хелпер `open_url` из `storage.base`).
+`finish` — no-op. Запросы открываются через общий хелпер `open_url`
+(`storage.base`).
 """
 
 from __future__ import annotations

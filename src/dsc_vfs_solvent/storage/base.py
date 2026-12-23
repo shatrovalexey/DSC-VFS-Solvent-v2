@@ -44,9 +44,9 @@ def http_endpoint(host: str, port: int | None) -> str:
 def open_url(request: urllib.request.Request, timeout: int | None = None):
     """Открыть HTTP-запрос, делегируя в общий реестр хуков (`hooks.http_open`).
 
-    Ядро не знает о прокси: без плугина хук открывает запрос напрямую, а
-    внешний плугин (например, proxy) может полностью заменить способ открытия
-    (в т.ч. через nginx-прокси/SDK).
+    Ядро не знает о транспорте: без плугина хук открывает запрос напрямую, а
+    внешний плугин (см. `settings.extension`) может полностью заменить способ
+    открытия (в т.ч. через собственный HTTP-транспорт).
     """
     return hooks.http_open(request, timeout=timeout)
 
