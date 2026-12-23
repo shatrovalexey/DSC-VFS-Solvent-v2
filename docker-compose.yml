@@ -14,7 +14,12 @@ services:
       retries: 10
 
   app:
-    build: .
+    build:
+      context: .
+      # dsc-vfs-core тянется из приватного репозитория по SSH:
+      # передаём ssh-agent хоста в BuildKit при сборке.
+      ssh:
+        - default
     depends_on:
       db:
         condition: service_healthy
