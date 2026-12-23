@@ -31,10 +31,9 @@ import secrets
 from pathlib import Path
 
 import pytest
-
-from dsc_vfs_solvent.models import Account
-from dsc_vfs_solvent.storage.base import StorageError
-from dsc_vfs_solvent.storage.factory import build_driver
+from dsc_vfs_core.models import Account
+from dsc_vfs_core.storage.base import StorageError
+from dsc_vfs_core.storage.factory import build_driver
 
 # Путь к файлу с параметрами подключения (НЕ коммитится).
 CREDENTIALS = Path(__file__).with_name("credentials.json")

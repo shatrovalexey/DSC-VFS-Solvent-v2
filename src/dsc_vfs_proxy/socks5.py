@@ -37,7 +37,7 @@ import ipaddress
 import socket
 from collections.abc import Sequence
 
-from dsc_vfs_solvent.log import get_logger
+from dsc_vfs_core.log import get_logger
 
 log = get_logger(__name__)
 

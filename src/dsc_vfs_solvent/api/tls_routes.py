@@ -10,10 +10,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
+from dsc_vfs_core import crypto
+from dsc_vfs_core.db import Database
+from dsc_vfs_core.keyring import UserKeyError
+from dsc_vfs_core.mtls import MTLSStore
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
-from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.api.deps import (
     CurrentUser,
     CurrentUserKey,
@@ -25,9 +28,6 @@ from dsc_vfs_solvent.api.schemas import (
     ClientCertIssueRequest,
     ClientCertOut,
 )
-from dsc_vfs_solvent.db import Database
-from dsc_vfs_solvent.keyring import UserKeyError
-from dsc_vfs_solvent.mtls import MTLSStore
 
 router = APIRouter(prefix="/api", tags=["webdav"])
 

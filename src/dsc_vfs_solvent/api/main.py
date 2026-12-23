@@ -5,6 +5,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from dsc_vfs_core.log import get_logger, setup_logging
+from dsc_vfs_core.settings import AppSettings
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,8 +17,6 @@ from dsc_vfs_solvent.api.routes import router
 from dsc_vfs_solvent.api.shares_routes import router as shares_router
 from dsc_vfs_solvent.api.tls_routes import router as tls_router
 from dsc_vfs_solvent.api.webdav_routes import router as webdav_router
-from dsc_vfs_solvent.log import get_logger, setup_logging
-from dsc_vfs_solvent.settings import AppSettings
 
 log = get_logger(__name__)
 

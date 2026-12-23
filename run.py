@@ -16,7 +16,7 @@ import sys
 import uvicorn
 
 from dsc_vfs_solvent.api.main import app
-from dsc_vfs_solvent.settings import AppSettings
+from dsc_vfs_core.settings import AppSettings
 
 
 def main() -> int:

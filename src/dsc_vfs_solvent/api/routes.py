@@ -11,12 +11,20 @@ import json
 from pathlib import Path
 from typing import Annotated
 
+from dsc_vfs_core import auth, crypto
+from dsc_vfs_core.db import Database
+from dsc_vfs_core.keyring import UserKeyError, UserKeyStore
+from dsc_vfs_core.log import get_logger
+from dsc_vfs_core.models import Account, FileItem, Folder, User
+from dsc_vfs_core.storage.base import StorageDriver, StorageError
+from dsc_vfs_core.storage.factory import ALL_DRIVERS, build_driver
+from dsc_vfs_core.storage.manager import StorageManager
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 
-from dsc_vfs_solvent import auth, crypto, ratelimit
+from dsc_vfs_solvent import ratelimit
 from dsc_vfs_solvent.api.deps import (
     AdminUser,
     CurrentUser,
@@ -70,13 +78,6 @@ from dsc_vfs_solvent.api.schemas import (
     UserOut,
     VerifyEmailRequest,
 )
-from dsc_vfs_solvent.db import Database
-from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
-from dsc_vfs_solvent.log import get_logger
-from dsc_vfs_solvent.models import Account, FileItem, Folder, User
-from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
-from dsc_vfs_solvent.storage.factory import ALL_DRIVERS, build_driver
-from dsc_vfs_solvent.storage.manager import StorageManager
 
 router = APIRouter(prefix="/api", tags=["core"])
 
@@ -949,7 +950,7 @@ def _tmp_path(settings: SettingsDep, task_id: int) -> Path:
 def _process_upload(
     task_id: int, user_id: int, replication: str, folder: str = ""
 ) -> None:
-    from dsc_vfs_solvent.settings import AppSettings
+    from dsc_vfs_core.settings import AppSettings
 
     settings = AppSettings.load()
     db = app_state.db

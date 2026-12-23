@@ -27,8 +27,9 @@ import threading
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from dsc_vfs_core.log import get_logger
+
 from dsc_vfs_proxy import socks5
-from dsc_vfs_solvent.log import get_logger
 
 if TYPE_CHECKING:
     from proxy_sdk import ProxySDK
