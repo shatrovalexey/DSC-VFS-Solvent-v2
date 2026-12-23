@@ -2,7 +2,7 @@
 
 Подключён к моделям и настройкам проекта dsc-vfs-solvent:
 
-* `target_metadata` берётся из `dsc_vfs_solvent.models.Base.metadata`;
+* `target_metadata` берётся из `dsc_vfs_core.models.Base.metadata`;
 * URL базы собирается из `AppSettings.database_url()` (PostgreSQL);
 * учтён src-layout (путь к `src` добавляется в sys.path).
 """
@@ -22,8 +22,8 @@ SRC_DIR = Path(__file__).resolve().parent.parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from dsc_vfs_solvent.models import Base  # noqa: E402
-from dsc_vfs_solvent.settings import AppSettings  # noqa: E402
+from dsc_vfs_core.models import Base  # noqa: E402
+from dsc_vfs_core.settings import AppSettings  # noqa: E402
 
 config = context.config
 

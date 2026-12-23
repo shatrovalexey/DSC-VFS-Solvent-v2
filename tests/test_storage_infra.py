@@ -9,11 +9,10 @@
 from __future__ import annotations
 
 import pytest
-
-from dsc_vfs_solvent.models import Account
-from dsc_vfs_solvent.storage.base import StorageDriver
-from dsc_vfs_solvent.storage.driver_cache import DriverCache
-from dsc_vfs_solvent.storage.factory import ALL_DRIVERS, build_driver
+from dsc_vfs_core.models import Account
+from dsc_vfs_core.storage.base import StorageDriver
+from dsc_vfs_core.storage.driver_cache import DriverCache
+from dsc_vfs_core.storage.factory import ALL_DRIVERS, build_driver
 
 # Все типы драйверов, зарегистрированные в реестре фабрики.
 EXPECTED_DRIVERS = {"ftp", "ftps", "sftp", "webdav", "s3", "vk", "smb", "imap"}

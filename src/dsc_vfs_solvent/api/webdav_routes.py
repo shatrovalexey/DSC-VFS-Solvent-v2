@@ -27,14 +27,14 @@ import urllib.parse
 from typing import Annotated
 from xml.etree import ElementTree as ET
 
+from dsc_vfs_core import crypto
+from dsc_vfs_core.db import Database
+from dsc_vfs_core.log import get_logger
+from dsc_vfs_core.settings import AppSettings
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import StreamingResponse
 
-from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.api.deps import _get_keyring_service, build_storage_manager, get_app_settings
-from dsc_vfs_solvent.db import Database
-from dsc_vfs_solvent.log import get_logger
-from dsc_vfs_solvent.settings import AppSettings
 
 log = get_logger(__name__)
 
@@ -102,7 +102,7 @@ class WebDAVDispatch:
         """
         if not cert_pem:
             return False
-        from dsc_vfs_solvent.mtls import fingerprint_of_pem
+        from dsc_vfs_core.mtls import fingerprint_of_pem
 
         # nginx передаёт $ssl_client_escaped_cert в URL-экранированном виде.
         if "%0A" in cert_pem or "%" in cert_pem:

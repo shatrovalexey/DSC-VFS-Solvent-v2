@@ -12,18 +12,13 @@ license = { text = "Freeware" }
 authors = [{ name = "Шатров Алексей Сергеевич", email = "mail@ashatrov.ru" }]
 keywords = ["decentralized", "storage", "ftp", "imap", "aes", "fastapi"]
 dependencies = [
+    "dsc-vfs-core>=0.1.0",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "pydantic>=2.6",
     "sqlalchemy>=2.0",
-    "psycopg[binary]>=3.1",
-    "pycryptodome>=3.20",
-    "paramiko>=3.4",
-    "smbprotocol>=1.13",
     "python-multipart>=0.0.9",
-    "argon2-cffi>=23.1",
     "alembic>=1.20",
-    "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]
