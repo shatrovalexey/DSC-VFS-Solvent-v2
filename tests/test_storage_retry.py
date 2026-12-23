@@ -11,8 +11,9 @@ from __future__ import annotations
 from unittest import mock
 
 import pytest
-from dsc_vfs_core.models import Account
-from dsc_vfs_core.storage.base import StorageDriver, StorageError
+
+from dsc_vfs_solvent.models import Account
+from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
 
 # -- Конкретный подкласс (реализует абстрактные методы) ----------------------
 
@@ -109,7 +110,7 @@ def test_should_retry_false_stops_without_extra_attempts():
 def test_retry_delay_applied_between_attempts():
     d = _driver(op_retries=2, retry_delay=0.05)
     d.fail_store(times=1)
-    with mock.patch("dsc_vfs_core.storage.base.time.sleep") as slep:
+    with mock.patch("dsc_vfs_solvent.storage.base.time.sleep") as slep:
         assert d.store(b"x") == "OK"
         assert slep.call_count >= 1
 
@@ -122,7 +123,7 @@ def test_connect_backoff_grows_with_attempt():
     )
     d.fail_connect(times=3)
     with (
-        mock.patch("dsc_vfs_core.storage.base.time.sleep") as slep,
+        mock.patch("dsc_vfs_solvent.storage.base.time.sleep") as slep,
         pytest.raises(StorageError),
     ):
         d.prepare()
@@ -136,7 +137,7 @@ def test_retry_backoff_grows_with_attempt():
     d = _driver(op_retries=2, retry_delay=0.5)
     d.fail_store(times=3)  # исходная + 2 повтора всегда падают
     with (
-        mock.patch("dsc_vfs_core.storage.base.time.sleep") as slep,
+        mock.patch("dsc_vfs_solvent.storage.base.time.sleep") as slep,
         pytest.raises(StorageError),
     ):
         d.store(b"x")
@@ -151,7 +152,7 @@ def test_connect_retries_with_delay():
         password="", chunk_size=1024, max_attempts=3, retry_delay=0.0,
     )
     d.fail_connect(times=2)  # 2 ошибки, затем успех на 3-й попытке
-    with mock.patch("dsc_vfs_core.storage.base.time.sleep"):
+    with mock.patch("dsc_vfs_solvent.storage.base.time.sleep"):
         d.prepare()
     assert d.connect_calls == 3
     assert d._connect_fail_times == 0
@@ -163,6 +164,6 @@ def test_connect_raises_after_all_attempts():
         password="", chunk_size=1024, max_attempts=3, retry_delay=0.0,
     )
     d.fail_connect(times=10)  # всегда падает
-    with mock.patch("dsc_vfs_core.storage.base.time.sleep"), pytest.raises(StorageError):
+    with mock.patch("dsc_vfs_solvent.storage.base.time.sleep"), pytest.raises(StorageError):
         d.prepare()
     assert d.connect_calls == 3  # все max_attempts исчерпаны

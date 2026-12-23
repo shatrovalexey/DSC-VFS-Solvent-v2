@@ -10,18 +10,18 @@ from __future__ import annotations
 import base64
 import uuid
 
-import dsc_vfs_core.auth as auth_mod
 import pytest
 from Crypto.Cipher import PKCS1_OAEP
 from Crypto.PublicKey import RSA
-from dsc_vfs_core.db import Database
-from dsc_vfs_core.models import Account, Base, FileItem, FileNode
-from dsc_vfs_core.settings import AppSettings
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+import dsc_vfs_solvent.auth as auth_mod
 from dsc_vfs_solvent.api import deps
 from dsc_vfs_solvent.api.main import app
+from dsc_vfs_solvent.db import Database
+from dsc_vfs_solvent.models import Account, Base, FileItem, FileNode
+from dsc_vfs_solvent.settings import AppSettings
 
 
 @pytest.fixture(scope="session")
@@ -187,7 +187,7 @@ def file_with_nodes(user):
     Возвращает file_id. Пароль аккаунта шифруется ключом пользователя,
     чтобы `_build_account_passwords_cipher` мог его расшифровать.
     """
-    from dsc_vfs_core import crypto
+    from dsc_vfs_solvent import crypto
 
     db = deps.app_state.db
     db_user_id = user["user_id"]

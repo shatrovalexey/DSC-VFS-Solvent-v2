@@ -148,9 +148,8 @@ def test_login_2fa_unknown_challenge(client, email, capture_code):
 
 def test_login_in_dev_mode_returns_token_immediately(client, email, capture_code):
     """В dev (APP_ENV=dev) 2FA отключена: /auth/login выдаёт токен сразу."""
-    from dsc_vfs_core.settings import AppSettings
-
     from dsc_vfs_solvent.api import deps
+    from dsc_vfs_solvent.settings import AppSettings
 
     dev_settings = AppSettings.load().model_copy(update={"app_env": "dev"})
     app.dependency_overrides[deps.get_app_settings] = lambda: dev_settings

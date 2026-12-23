@@ -14,13 +14,10 @@ import secrets
 from pathlib import Path
 from typing import Annotated
 
-from dsc_vfs_core import crypto
-from dsc_vfs_core.db import Database
-from dsc_vfs_core.log import get_logger
-from dsc_vfs_core.storage.manager import DriverCache, StorageManager
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from dsc_vfs_solvent import crypto
 from dsc_vfs_solvent.api.deps import (
     CurrentUser,
     CurrentUserKey,
@@ -34,6 +31,9 @@ from dsc_vfs_solvent.api.schemas import (
     ShareDownloadOut,
     ShareOut,
 )
+from dsc_vfs_solvent.db import Database
+from dsc_vfs_solvent.log import get_logger
+from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
 
 log = get_logger(__name__)
 

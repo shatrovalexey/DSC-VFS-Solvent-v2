@@ -12,11 +12,11 @@
 from __future__ import annotations
 
 import pytest
-from dsc_vfs_core.settings import AppSettings
-from dsc_vfs_core.tls import ensure_certificate, load_certificate_pem
 from fastapi.testclient import TestClient
 
 from dsc_vfs_solvent.api.main import app
+from dsc_vfs_solvent.settings import AppSettings
+from dsc_vfs_solvent.tls import ensure_certificate, load_certificate_pem
 
 
 @pytest.fixture()

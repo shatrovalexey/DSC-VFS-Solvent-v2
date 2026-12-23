@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import base64
 
-from dsc_vfs_core.mtls import MTLSStore, fingerprint_of_pem
+from dsc_vfs_solvent.mtls import MTLSStore, fingerprint_of_pem
 
 
 def _basic(email: str, password: str = "secret-pass-123") -> str:
@@ -103,7 +103,7 @@ def test_revoke_client_cert(client, user, user_headers):
 def test_webdav_auth_by_client_cert(client, user, user_headers):
     """WebDAV пускает по клиентскому сертификату (mTLS) без пароля."""
     # Выпускаем сертификат через API, получаем его PEM (из файла на диске).
-    from dsc_vfs_core.settings import AppSettings
+    from dsc_vfs_solvent.settings import AppSettings
 
     settings = AppSettings.load()
     body = client.post(

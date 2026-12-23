@@ -5,7 +5,7 @@ Revises:
 Create Date: 2026-12-17
 
 Создаёт все таблицы проекта dsc-vfs-solvent согласно ORM-моделям
-(`dsc_vfs_core.models`).
+(`dsc_vfs_solvent.models`).
 """
 
 from __future__ import annotations

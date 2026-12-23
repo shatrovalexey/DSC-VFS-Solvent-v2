@@ -16,10 +16,11 @@ import base64
 
 from Crypto.Cipher import PKCS1_OAEP
 from Crypto.PublicKey import RSA
-from dsc_vfs_core import crypto
-from dsc_vfs_core.keyring import UserKeyError
-from dsc_vfs_core.keyring_server import KeyRingClient
-from dsc_vfs_core.settings import AppSettings
+
+from dsc_vfs_solvent import crypto
+from dsc_vfs_solvent.keyring import UserKeyError
+from dsc_vfs_solvent.keyring_server import KeyRingClient
+from dsc_vfs_solvent.settings import AppSettings
 
 
 def _settings(keyring_enabled=True) -> AppSettings:

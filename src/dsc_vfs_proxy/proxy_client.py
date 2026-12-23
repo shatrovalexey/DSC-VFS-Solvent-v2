@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dsc_vfs_core.log import get_logger
+from dsc_vfs_solvent.log import get_logger
 
 if TYPE_CHECKING:
     from proxy_sdk import ProxySDK

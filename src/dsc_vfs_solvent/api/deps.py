@@ -9,21 +9,20 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated
 
-from dsc_vfs_core import auth, crypto
-from dsc_vfs_core.db import Database
-from dsc_vfs_core.keyring import UserKeyError, UserKeyStore
-from dsc_vfs_core.keyring_server import KeyRingClient
-from dsc_vfs_core.log import get_logger
-from dsc_vfs_core.models import Account, User
-from dsc_vfs_core.settings import AppSettings
-from dsc_vfs_core.storage.base import StorageDriver, StorageError
-from dsc_vfs_core.storage.factory import build_driver
-from dsc_vfs_core.storage.manager import DriverCache, StorageManager
-from dsc_vfs_core.storage.worker import ChunkWorkerClient
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from dsc_vfs_solvent import ratelimit
+from dsc_vfs_solvent import auth, crypto, ratelimit
+from dsc_vfs_solvent.db import Database
+from dsc_vfs_solvent.keyring import UserKeyError, UserKeyStore
+from dsc_vfs_solvent.keyring_server import KeyRingClient
+from dsc_vfs_solvent.log import get_logger
+from dsc_vfs_solvent.models import Account, User
+from dsc_vfs_solvent.settings import AppSettings
+from dsc_vfs_solvent.storage.base import StorageDriver, StorageError
+from dsc_vfs_solvent.storage.factory import build_driver
+from dsc_vfs_solvent.storage.manager import DriverCache, StorageManager
+from dsc_vfs_solvent.storage.worker import ChunkWorkerClient
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -621,7 +620,7 @@ def _bootstrap_proxy_extension(settings: AppSettings) -> None:
         from dsc_vfs_proxy import ProxyExtension  # type: ignore[import-not-found]
     except ImportError:
         return  # плугин не установлен — ядро работает без прокси
-    from dsc_vfs_core.hooks import hooks
+    from dsc_vfs_solvent.hooks import hooks
 
     ext = ProxyExtension(settings)
     ext.register(hooks)        # HTTP-хук (nginx/SDK «Ворот»)

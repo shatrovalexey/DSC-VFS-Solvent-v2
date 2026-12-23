@@ -22,20 +22,21 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from dsc_vfs_core.storage.base import StorageError
-from dsc_vfs_core.storage.ftp import _STOUFTP, FTPDriver
-from dsc_vfs_core.storage.ftps import _STOUFTPS, FTPSDriver
-from dsc_vfs_core.storage.imap import IMAPDriver
-from dsc_vfs_core.storage.s3 import S3Driver
-from dsc_vfs_core.storage.sftp import SFTPDriver
-from dsc_vfs_core.storage.smb import SMBDriver
-from dsc_vfs_core.storage.vk import VKDriver
-from dsc_vfs_core.storage.webdav import WebDAVDriver
+
+from dsc_vfs_solvent.storage.base import StorageError
+from dsc_vfs_solvent.storage.ftp import _STOUFTP, FTPDriver
+from dsc_vfs_solvent.storage.ftps import _STOUFTPS, FTPSDriver
+from dsc_vfs_solvent.storage.imap import IMAPDriver
+from dsc_vfs_solvent.storage.s3 import S3Driver
+from dsc_vfs_solvent.storage.sftp import SFTPDriver
+from dsc_vfs_solvent.storage.smb import SMBDriver
+from dsc_vfs_solvent.storage.vk import VKDriver
+from dsc_vfs_solvent.storage.webdav import WebDAVDriver
 
 
 def make_driver(driver_cls, **overrides) -> object:
     """Собрать драйвер с дефолтным Account и заданными переопределениями."""
-    from dsc_vfs_core.models import Account
+    from dsc_vfs_solvent.models import Account
 
     account = Account(
         user_id=1,
@@ -85,12 +86,12 @@ def _stub_opener(driver: WebDAVDriver, monkeypatch, responses: list) -> mock.Moc
     """Подменить `open_url` (общий хелпер HTTP-драйверов) набором ответов.
 
     WebDAV-драйвер открывает HTTP-запросы через общий хелпер `open_url`
-    (модуль `dsc_vfs_core.storage.base`), который делегирует в реестр хуков.
+    (модуль `dsc_vfs_solvent.storage.base`), который делегирует в реестр хуков.
     Мокаем `open_url` в модуле драйвера, возвращая заранее заданные ответы.
     Каждый элемент `responses` — либо экземпляр `_FakeHTTPResponse` (успех),
     либо исключение (для URL/HTTP-ошибок). Возвращает mock `opener`.
     """
-    import dsc_vfs_core.storage.webdav as webdav_mod
+    import dsc_vfs_solvent.storage.webdav as webdav_mod
 
     opener = mock.Mock()
     opener.open.side_effect = responses
@@ -498,7 +499,7 @@ def _vk_stub(driver: VKDriver, monkeypatch, responses):
     api = mock.Mock()
     api.side_effect = responses
     monkeypatch.setattr(driver, "_api_call", api)
-    from dsc_vfs_core.storage import vk as vk_mod
+    from dsc_vfs_solvent.storage import vk as vk_mod
 
     opener = mock.Mock()
     opener.open.return_value = _FakeHTTPResponse(b"{}")

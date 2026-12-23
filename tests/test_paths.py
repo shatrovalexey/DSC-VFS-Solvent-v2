@@ -18,7 +18,7 @@ def pw(user):
 
 
 def _make_folder(db, user_id, name, parent_id=None):
-    from dsc_vfs_core.models import Folder
+    from dsc_vfs_solvent.models import Folder
 
     with db.session() as s:
         f = Folder(user_id=user_id, name=name, parent_id=parent_id)
@@ -28,7 +28,7 @@ def _make_folder(db, user_id, name, parent_id=None):
 
 
 def _make_file(db, user_id, name, folder="", folder_id=None):
-    from dsc_vfs_core.models import FileItem
+    from dsc_vfs_solvent.models import FileItem
 
     with db.session() as s:
         item = FileItem(

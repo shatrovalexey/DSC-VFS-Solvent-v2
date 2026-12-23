@@ -15,10 +15,10 @@ from __future__ import annotations
 
 from unittest import mock
 
-from dsc_vfs_core.settings import AppSettings
-from dsc_vfs_core.storage.base import StorageError
-from dsc_vfs_core.storage.manager import StorageManager
-from dsc_vfs_core.storage.worker import (
+from dsc_vfs_solvent.settings import AppSettings
+from dsc_vfs_solvent.storage.base import StorageError
+from dsc_vfs_solvent.storage.manager import StorageManager
+from dsc_vfs_solvent.storage.worker import (
     OP_PURGE_CHUNK,
     OP_STORE_CHUNK,
     ChunkWorkerClient,

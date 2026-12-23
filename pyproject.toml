@@ -12,13 +12,18 @@ license = { text = "Freeware" }
 authors = [{ name = "Шатров Алексей Сергеевич", email = "mail@ashatrov.ru" }]
 keywords = ["decentralized", "storage", "ftp", "imap", "aes", "fastapi"]
 dependencies = [
-    "dsc-vfs-core>=0.1.0",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "pydantic>=2.6",
     "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.1",
+    "pycryptodome>=3.20",
+    "paramiko>=3.4",
+    "smbprotocol>=1.13",
     "python-multipart>=0.0.9",
+    "argon2-cffi>=23.1",
     "alembic>=1.20",
+    "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]
@@ -28,10 +33,10 @@ dev = [
     "httpx2>=2.0",
 ]
 # Прокси-интеграция: пакет proxy-sdk (SDK к сервису «Ворота»). Плугин
-# `dsc_vfs_proxy` поставляется с веб-приложением (лежит в src/ того же
-# репозитория), поэтому здесь не указывается. Extra включает только внешний
-# SDK: без него приложение работает без прокси. SDK ставится из git-репозитория
-# proxy-проекта (подкаталог proxy-sdk) и сам тянет `requests`.
+# `dsc_vfs_proxy` поставляется в составе ядра (лежит в src/ того же репозитория),
+# поэтому здесь не указывается. Extra включает только внешний SDK: без него
+# приложение работает без прокси. SDK ставится из git-репозитория proxy-проекта
+# (подкаталог proxy-sdk) и сам тянет `requests`.
 proxy = [
     "proxy-sdk@git+ssh://git@github.com/shatrovalexey/proxy-solvent.git#subdirectory=proxy-sdk",
 ]
@@ -57,6 +62,7 @@ ignore = ["S110", "S112"]
 # обработчика от сбоя в хранилище; осознанно разрешён в маршрутах.
 "src/dsc_vfs_solvent/api/*.py" = ["BLE001"]
 "src/dsc_vfs_solvent/__init__.py" = ["BLE001"]
+"src/dsc_vfs_solvent/mtls.py" = ["BLE001"]
 
 [tool.pytest.ini_options]
 markers = [
