@@ -12,7 +12,7 @@ license = { text = "Freeware" }
 authors = [{ name = "Шатров Алексей Сергеевич", email = "mail@ashatrov.ru" }]
 keywords = ["decentralized", "storage", "ftp", "imap", "aes", "fastapi"]
 dependencies = [
-    "dsc-vfs-core>=0.1.0",
+    "dsc-vfs-core @ git+https://github.com/shatrovalexey/DSC-VFS-Core",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "pydantic>=2.6",

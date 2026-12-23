@@ -37,6 +37,12 @@ jobs:
         with:
           python-version: "3.11"
 
+      # Ядро dsc-vfs-core — приватный sibling-репозиторий. Настраиваем git auth
+      # (через GITHUB_TOKEN), чтобы pip смог выкачать dsc-vfs-core из git-URL.
+      - name: Configure git auth for private core repo
+        run: |
+          git config --global url."https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/".insteadOf "https://github.com/"
+
       - name: Install dependencies
         run: |
           pip install --upgrade pip
