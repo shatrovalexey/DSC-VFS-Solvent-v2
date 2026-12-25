@@ -5,7 +5,7 @@
   "db_password": "CHANGE_ME_DB_PASSWORD",
   "db_name": "dsc_vfs_solvent",
   "data_dir": "data",
-  "chunk_size": 1048576,
+  "chunk_size": 204800,
   "upload_workers": 4,
   "max_active_uploads_per_user": 5,
   "max_active_ops_per_user": 4,

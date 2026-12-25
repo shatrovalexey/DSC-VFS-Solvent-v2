@@ -937,7 +937,7 @@ async def _save_upload_tmp(upload: UploadFile, target_dir: Path, task_id: int) -
     dest = target_dir / f"upload-{task_id}.tmp"
     with dest.open("wb") as out:
         while True:
-            chunk = await upload.read(1024 * 1024)
+            chunk = await upload.read(200 * 1024)
             if not chunk:
                 break
             out.write(chunk)
