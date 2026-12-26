@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "autoprefixer": "^10.4.19",
-    "cssnano": "^7.0.4",
+    "cssnano": "^10.2.0",
     "del": "^7.1.0",
     "esbuild": "^0.21.5",
     "gulp": "^5.0.0",
