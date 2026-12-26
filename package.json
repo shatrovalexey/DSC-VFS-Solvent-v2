@@ -2,6 +2,7 @@
   "name": "dsc-vfs-solvent-web",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE.pdf",
   "description": "Сборка веб-интерфейса dsc-vfs-solvent (Gulp + TypeScript + esbuild)",
   "scripts": {
     "build": "gulp build",

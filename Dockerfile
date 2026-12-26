@@ -24,11 +24,15 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
+LABEL org.opencontainers.image.title="dsc-vfs-solvent" \
+      org.opencontainers.image.description="Децентрализованное невидимое хранилище" \
+      org.opencontainers.image.licenses="Freeware — see https://github.com/shatrovalexey/DSC-VFS-Web/blob/main/LICENSE.pdf"
+
 WORKDIR /app
 
 # Копируем исходники пакета и собранный веб-интерфейс ДО установки,
 # чтобы setuptools включил web/dist в устанавливаемый пакет.
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml README.md LICENSE LICENSE.pdf ./
 COPY src ./src
 COPY --from=web-build /web/src/dsc_vfs_solvent/web/dist ./src/dsc_vfs_solvent/web/dist
 
